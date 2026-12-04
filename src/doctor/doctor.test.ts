@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'bun:test';
+import { DOCTOR_CHECKS, diagnose, doctorTools } from './doctor.js';
+import { createDoctorHandler } from './server.js';
+import { TRACERR_SPECS } from '../lab/tools/tracerr.js';
+
+const answer = (texts: Record<string, string | 'throw' | 'fail'>) =>
+  (async (url: string) => {
+    const name = String(url).split('/').pop()!;
+    const t = texts[name] ?? 'fine';
+    if (t === 'throw') return new Response('x', { status: 502 });
+    if (t === 'fail') return Response.json({ ok: false, error: 'sonarr is not answering' });
+    return Response.json({ ok: true, result: { text: t } });
+  }) as unknown as typeof fetch;
+const tools = (texts: Record<string, string | 'throw' | 'fail'> = {}) => doctorTools({ baseUrl: 'http://t', token: 'k', fetch: answer(texts) });
+
+describe('media-doctor', () => {
+  it('holds only the allowlisted tracerr reads and no write tool', () => {
+    const t = tools();
+    expect([...t.keys()].sort()).toEqual([...DOCTOR_CHECKS].sort());
+    for (const tool of t.values()) expect(tool.readOnly).not.toBe(false);
+    for (const name of DOCTOR_CHECKS) expect(TRACERR_SPECS.some((s) => s.name === name)).toBe(true);
+    expect([...t.keys()].some((n) => /request_|search_missing|blocklist|update/.test(n))).toBe(false);
+  });
+
+  it('says what it examined, flags a problem and an unreadable check', async () => {
+    const d = await diagnose(tools({ check_storage_pools: 'pool media SUSPENDED', check_vpn: 'throw', check_indexers: 'fail' }), { title: 'Survivor' });
+    expect(d.findings).toHaveLength(6);
+    expect(d.findings.find((f) => f.check === 'check_storage_pools')!.status).toBe('attention');
+    expect(d.findings.find((f) => f.check === 'check_vpn')!.status).toBe('unreadable');
+    expect(d.findings.find((f) => f.check === 'check_indexers')!.status).toBe('attention');
+    expect(d.summary).toContain('Read 5 of 6 checks.');
+    expect(d.summary).toContain('Could not read: check_vpn.');
+  });
+
+  it('skips the title check when no title is given and never reports an empty pass', async () => {
+    const d = await diagnose(tools());
+    expect(d.findings.map((f) => f.check)).not.toContain('trace_request');
+    expect(d.summary).toBe('Read 5 of 5 checks. Nothing looks wrong.');
+    const dead = await diagnose(tools({ check_storage_pools: 'throw', check_disk_space: 'throw', check_vpn: 'throw', check_indexers: 'throw', list_queue_errors: 'throw' }));
+    expect(dead.examined).toBe(0);
+    expect(dead.summary).toContain('Read 0 of 5 checks.');
+  });
+
+  it('refuses with no token, a wrong token and unknown fields', async () => {
+    const post = (h: ReturnType<typeof createDoctorHandler>, token: string | null, body: unknown) =>
+      h(new Request('http://d/v1/diagnose', { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body) }));
+    const open = createDoctorHandler({ token: '', tools: tools() });
+    expect((await post(open, '', {})).status).toBe(401);
+    const h = createDoctorHandler({ token: 'secret', tools: tools() });
+    expect((await post(h, 'wrong', {})).status).toBe(401);
+    expect((await post(h, 'secret', { title: 'x', delete: true })).status).toBe(400);
+    const ok = await post(h, 'secret', { title: 'Survivor' });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { examined: number }).examined).toBe(6);
+  });
+});
+
+import { askDoctorTool } from '../lab/tools/doctor.js';
+describe('ask_doctor', () => {
+  it('forwards the question with the bearer and fails on a refusal or a bad body', async () => {
+    let seen: { url: string; init?: RequestInit } | undefined;
+    const ok = askDoctorTool({ baseUrl: 'http://d', token: 'tok', fetch: (async (url: string, init?: RequestInit) => { seen = { url, init }; return Response.json({ summary: 'Read 5 of 5 checks.', examined: 5 }); }) as unknown as typeof fetch });
+    const out = await ok.run({ title: 'Survivor' });
+    expect(seen!.url).toBe('http://d/v1/diagnose');
+    expect((seen!.init!.headers as Record<string, string>).authorization).toBe('Bearer tok');
+    expect(out.source).toContain('Read 5 of 5');
+    const bad = (r: Response) => askDoctorTool({ baseUrl: 'http://d', token: 't', fetch: (async () => r) as unknown as typeof fetch });
+    await expect(bad(new Response('', { status: 401 })).run({})).rejects.toThrow('refused');
+    await expect(bad(Response.json({ nope: 1 })).run({})).rejects.toThrow('without a summary');
+  });
+});
