@@ -6,14 +6,14 @@
  * it. A model that is steered by a title, a torrent name or a tracker message can propose,
  * and it still cannot act.
  *
- * ⚠ FIVE ACTIONS EXIST, each fully specified: a subtitle search and a download search, each for ONE
- * title that resolved to ONE library item, an update check, an update apply for one named target, and
+ * ⚠ SIX ACTIONS EXIST, each fully specified: a subtitle search and a download search, each for ONE
+ * title that resolved to ONE library item,  a movie replacement (deletes one wrong movie's file), an update check, an update apply for one named target, and
  * `choose`, a clarification card that changes nothing. A title that matches several items does not
  * throw and is not guessed: it becomes a `choose` card of the candidates, and the tap re-asks.
  */
 import { z } from 'zod';
 import { listItems, matchTitle, type Item, type BazarrConfig, type BazarrKind } from './bazarr.js';
-import { searchMissingViaTracerr, type TracerrConfig } from './tracerr.js';
+import { replaceMovieViaTracerr, searchMissingViaTracerr, type TracerrConfig } from './tracerr.js';
 import { LabToolError, type LabTool } from './types.js';
 
 /** Mirrors UPDATE_TARGETS in src/clients/githubActions.ts. A test keeps the two equal. */
@@ -23,6 +23,7 @@ export const PROPOSE_TOOL = 'request_action';
 export type Proposal =
   | { action: 'subtitles'; kind: BazarrKind; id: number; title: string; label: string; confirm: true }
   | { action: 'download'; kind: BazarrKind; title: string; season?: number; preview?: string; label: string; confirm: true }
+  | { action: 'replace'; title: string; preview: string; label: string; confirm: true }
   | { action: 'choose'; label: string; options: Array<{ label: string; reply: string }>; confirm: false }
   | { action: 'update_check'; target: (typeof PROPOSE_TARGETS)[number]; label: string; confirm: false }
   | { action: 'update_apply'; target: (typeof PROPOSE_TARGETS)[number]; label: string; confirm: true };
@@ -46,7 +47,7 @@ function resolve(items: Item[], title: string, kind: BazarrKind | undefined, rep
 
 export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: TracerrConfig): LabTool {
   const input = z.object({
-    action: z.enum(['subtitles', 'download', 'choose', 'update_check', 'update_apply']),
+    action: z.enum(['subtitles', 'download', 'replace', 'choose', 'update_check', 'update_apply']),
     kind: z.enum(['series', 'movie']).optional().describe('For download or subtitles: series or movie, to tell apart two items with one title'),
     season: z.number().int().min(0).max(100).optional().describe('For download of a show: the season number. Leave out for a movie or the whole show.'),
     question: z.string().min(3).max(200).optional().describe('For choose: the question to put on the card'),
@@ -62,7 +63,8 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
   return {
     name: PROPOSE_TOOL,
     description:
-      'Propose an action. For subtitles, download and update_apply this only asks the user to confirm and does not run it. Use action "download" with a title (and season for a show) when the user asks to get, grab, download or find episodes or a movie. ' +
+      'Propose an action. For subtitles, download, replace and update_apply this only asks the user to confirm and does not run it. Use action "download" with a title (and season for a show) when the user asks to get, grab, download or find episodes or a movie. ' +
+      'Use action "replace" with a title when the user says a MOVIE downloaded as the wrong film or is fake, wrong or the wrong cut. It deletes that movie\'s file and blocklists the release, so never use it for a plain download or for a show. ' +
       'Use action "subtitles" only when the user says subtitles or captions. When you cannot tell which they mean, or a title is unclear, call "choose" with a question and two to four options so the user taps instead of you guessing. ' +
       'Use action "subtitles" with a title to search for missing subtitles, ' +
       '"update_check" with a target only to look (it needs no confirmation), or "update_apply" with a target to install. ' +
@@ -75,20 +77,30 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
         const proposal: Proposal = { action: 'choose', label: question, options, confirm: false };
         return { source: 'a clarification card', data: { proposal, pending: 'Nothing has run. Buttons appear under your reply. Reply in one short line that asks the question on the card. Do not repeat this note.' } };
       }
-      if (action === 'download' || action === 'subtitles') {
+      if (action === 'download' || action === 'subtitles' || action === 'replace') {
         if (!title) throw new LabToolError(`request_action: ${action} needs a title`);
         if (!bazarr) throw new LabToolError('request_action: the library list is not configured on this host, so a title cannot be resolved');
         const reply = (m: Item) =>
           action === 'subtitles'
             ? `Search subtitles for the ${m.kind} ${m.title}`
-            : `Download ${m.kind === 'series' && season !== undefined ? `season ${season} of ` : ''}the ${m.kind} ${m.title}`;
-        const r = resolve(await listItems(bazarr), title, kind, reply);
+            : action === 'replace'
+              ? `Replace the file of the movie ${m.title}`
+              : `Download ${m.kind === 'series' && season !== undefined ? `season ${season} of ` : ''}the ${m.kind} ${m.title}`;
+        if (action === 'replace' && kind === 'series') throw new LabToolError('request_action: replace works on movies only. For a show, ask for a download of the season.');
+        const r = resolve(await listItems(bazarr), title, action === 'replace' ? 'movie' : kind, reply);
         if ('none' in r) throw new LabToolError(`request_action: no show or movie in the library matches "${title.slice(0, 60)}". Ask the user with a choose card whether to try another spelling.`);
         if ('card' in r) return { source: `library: "${title.slice(0, 60)}" needs a choice`, data: { proposal: r.card, pending: 'Nothing has run. Buttons appear under your reply. Reply in one short line that asks the question on the card. Do not repeat this note.' } };
         const m = r.item;
         if (action === 'subtitles') {
           const proposal: Proposal = { action: 'subtitles', kind: m.kind, id: m.id, title: m.title, label: `Search subtitles for ${m.title} (${m.missing} missing)`, confirm: true };
           return { source: `Bazarr: one title matched "${title.slice(0, 60)}"`, data: { proposal, pending: 'Nothing has run. A Confirm button appears under your reply. Reply in one short line that names the title and, for a show, the season, then says to tap Confirm. Do not repeat this note.' } };
+        }
+        if (action === 'replace') {
+          if (!tracerr) throw new LabToolError('request_action: tracerr is not configured on this host, so a movie cannot be replaced');
+          // The dry run names the file and the release, so the card says what Confirm will delete. A refusal throws here, before any card.
+          const preview = await replaceMovieViaTracerr(tracerr, m.title, { dryRun: true });
+          const proposal: Proposal = { action: 'replace', title: m.title, preview: preview.slice(0, 400), label: `Replace the file of ${m.title} (Radarr)`, confirm: true };
+          return { source: `library: one movie matched "${title.slice(0, 60)}"`, data: { proposal, pending: 'Nothing has run. A Confirm button appears under your reply. Reply in one short line that names the movie and says Confirm will delete its file. Do not repeat this note.' } };
         }
         const sn = m.kind === 'series' ? season : undefined;
         // A dry run first: tracerr says what it would search, so the card names it and a refusal
