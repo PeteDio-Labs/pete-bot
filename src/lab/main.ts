@@ -25,6 +25,7 @@ import { readKuma } from './tools/kuma.js';
 import { searchMissingViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
+import { askDoctorTool } from './tools/doctor.js';
 import { proposeActionTool } from './tools/propose.js';
 import { gitAuthFromToken, repoReadToken } from './tools/githubToken.js';
 
@@ -66,6 +67,7 @@ const mediaTools = cfg.tracerr
         ...tracerrTools(cfg.tracerr),
         ...(tools.has('search_knowledge') ? [tools.get('search_knowledge')!] : []),
         ...(bazarrCfg ? [bazarrStatusTool(bazarrCfg), bazarrFindTool(bazarrCfg)] : []),
+        ...(cfg.doctor ? [askDoctorTool(cfg.doctor)] : []),
         proposeActionTool(bazarrCfg, cfg.tracerr ?? undefined),
       ],
       cfg.mediaToolkits,

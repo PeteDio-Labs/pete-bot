@@ -1,0 +1,90 @@
+/**
+ * media-doctor: the read-only "why is this missing" check, in its own process.
+ *
+ * ⚠ WHY A SEPARATE HARNESS. lab-agent's model sees a long tool list and can act through a Confirm
+ * card. The doctor holds one fixed list of tracerr reads and no write tool, so a wrong or steered
+ * question can only read. lab-agent gets one tool, `ask_doctor`, instead of the whole list.
+ *
+ * ⚠ THE CODE DECIDES. No model picks a check or a verdict. The checks run in a fixed order, root
+ * causes first (storage, disk, VPN, indexers, queue, then the named title), and tracerr's own text
+ * is the evidence for each.
+ *
+ * ⚠ SAY WHAT WAS EXAMINED. The summary names how many checks it read, how many it could not, and
+ * which looked wrong, so "0 problems" and "read nothing" never look alike. A check that throws is
+ * `unreadable`, never a quiet pass.
+ */
+import { tracerrTools, type TracerrConfig } from '../lab/tools/tracerr.js';
+import type { LabTool } from '../lab/tools/types.js';
+
+/** The only tracerr tools the doctor can call. A test fails if one of these is not read-only in tracerr. */
+export const DOCTOR_CHECKS = [
+  'check_storage_pools',
+  'check_disk_space',
+  'check_vpn',
+  'check_indexers',
+  'list_queue_errors',
+  'trace_request',
+] as const;
+export type DoctorCheck = (typeof DOCTOR_CHECKS)[number];
+
+export type Status = 'ok' | 'attention' | 'unreadable';
+export interface Finding {
+  check: DoctorCheck;
+  status: Status;
+  /** tracerr's own words, capped. */
+  note: string;
+}
+export interface Diagnosis {
+  summary: string;
+  examined: number;
+  unreadable: number;
+  attention: number;
+  findings: Finding[];
+}
+
+export interface DoctorQuestion {
+  title?: string;
+  season?: number;
+  episode?: number;
+}
+
+// Words in tracerr's text that mean a human should look. A heuristic, so the finding carries the
+// text itself and the summary calls it "looks wrong", not "is broken".
+const ATTENTION = /\b(suspended|degraded|faulted|offline|critical|low|full|leak|down|backed off|backoff|disabled|failed|failing|error|stuck|blocked|not answering|missing|no file)\b/i;
+
+function noteOf(data: unknown): { text: string; failed: boolean } {
+  const body = data as { ok?: unknown; error?: unknown; result?: { text?: unknown } } | null;
+  if (body?.ok === false) return { text: String(body.error ?? 'tracerr reported ok=false').slice(0, 400), failed: true };
+  const text = typeof body?.result?.text === 'string' ? body.result.text : JSON.stringify(data ?? {});
+  return { text: text.slice(0, 400), failed: false };
+}
+
+export function doctorTools(cfg: TracerrConfig): Map<DoctorCheck, LabTool> {
+  const allow = new Set<string>(DOCTOR_CHECKS);
+  return new Map(tracerrTools(cfg).filter((t) => allow.has(t.name)).map((t) => [t.name as DoctorCheck, t] as const));
+}
+
+export async function diagnose(tools: Map<DoctorCheck, LabTool>, q: DoctorQuestion = {}): Promise<Diagnosis> {
+  const title = q.title?.trim();
+  const order = DOCTOR_CHECKS.filter((c) => c !== 'trace_request' || title);
+  const findings = await Promise.all(
+    order.map(async (check): Promise<Finding> => {
+      const tool = tools.get(check);
+      if (!tool) return { check, status: 'unreadable', note: 'this check is not configured' };
+      try {
+        const input = check === 'trace_request' ? { title, ...(q.season !== undefined ? { season: q.season } : {}), ...(q.episode !== undefined ? { episode: q.episode } : {}) } : {};
+        const out = await tool.run(tool.input.parse(input));
+        const { text, failed } = noteOf(out.data);
+        return { check, status: failed || ATTENTION.test(text) ? 'attention' : 'ok', note: text };
+      } catch (err) {
+        return { check, status: 'unreadable', note: (err as Error).message.slice(0, 300) };
+      }
+    }),
+  );
+  const unreadable = findings.filter((f) => f.status === 'unreadable').length;
+  const attention = findings.filter((f) => f.status === 'attention');
+  const parts = [`Read ${findings.length - unreadable} of ${findings.length} checks.`];
+  parts.push(attention.length ? `Looks wrong: ${attention.map((f) => f.check).join(', ')}.` : 'Nothing looks wrong.');
+  if (unreadable) parts.push(`Could not read: ${findings.filter((f) => f.status === 'unreadable').map((f) => f.check).join(', ')}.`);
+  return { summary: parts.join(' '), examined: findings.length - unreadable, unreadable, attention: attention.length, findings };
+}
