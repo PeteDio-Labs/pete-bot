@@ -276,3 +276,20 @@ describe('download proposals and clarification cards', () => {
     expect(out.map((p) => p.action)).toEqual(['download', 'choose']);
   });
 });
+
+describe('replace proposals', () => {
+  it('runs a confirmed replacement through lab-agent and says a failure', async () => {
+    const media = { url: 'http://x', token: 't', timeoutMs: 1000 };
+    const p = { action: 'replace' as const, title: 'The Runner', preview: 'Dry run: would delete the file f', label: 'l', confirm: true as const };
+    expect(await runProposal(p, { media, replace: async (t) => ({ kind: 'done', message: `replaced ${t}` }) })).toEqual({ kind: 'text', ok: true, text: 'The Runner: replaced The Runner' });
+    const bad = await runProposal(p, { media, replace: async () => ({ kind: 'failed', reason: 'tracerr says no' }) });
+    expect(bad.kind === 'text' && !bad.ok && bad.text).toContain('tracerr says no');
+  });
+  it('keeps a replace proposal with a preview and drops one without', async () => {
+    const out = parseProposals([
+      { action: 'replace', title: 'The Runner', preview: 'Dry run: would delete', label: 'Replace', confirm: true },
+      { action: 'replace', title: 'No preview', label: 'bad' },
+    ]);
+    expect(out.map((p) => p.action)).toEqual(['replace']);
+  });
+});
