@@ -52,7 +52,7 @@ export interface DoctorQuestion {
 // text itself and the summary calls it "looks wrong", not "is broken".
 const ATTENTION = /\b(suspended|degraded|faulted|offline|unhealthy|unavailable|critical|low|full|leaks?|leaking|down|backed off|backoff|disabled|failed|failing|errors?|stalled|stuck|blocked|not answering|unreachable|disconnected|not connected|inaccessible|time(d)? ?out|warnings?|missing|no file)\b/i;
 // Healthy phrasings that contain a failure word: "no leak", "0 failed", "not low", "down: 0".
-const HEALTHY = /\b(errors?\s*:\s*)?no known (data )?errors\b|\b(nothing(\s+(is|was))?|no|not|without|zero|0|none)\s+(\w+\s+){0,2}?(leaks?|errors?|failed|failing|failures?|down|low|full|stalled|stuck|blocked|missing|backoff|problems?|warnings?|disabled|critical)\b|\b(leaks?|errors?|failed|failing|failures?|down|low|full|stalled|stuck|blocked|missing|backoff|problems?|warnings?|disabled|critical)\s*[:=]\s*(0|none|no)\b|\b(errors?\s*:\s*)?no known (data )?errors\b|\b0\s*\/\s*\d+\s+\w+\s+(disabled|down|failed)\b/gi;
+const HEALTHY = /\b(errors?\s*:\s*)?no known (data )?errors\b|\b(nothing(\s+(is|was))?|no|not|without|zero|0|none)\s+((queue|data|items?|more|indexers?)\s+)?(leaks?|errors?|failed|failing|failures?|down|low|full|stalled|stuck|blocked|missing|backoff|problems?|warnings?|disabled|critical)\b|\b(leaks?|errors?|failed|failing|failures?|down|low|full|stalled|stuck|blocked|missing|backoff|problems?|warnings?|disabled|critical)\s*[:=]\s*(0|none|no)\b|\b(errors?\s*:\s*)?no known (data )?errors\b|\b0\s*\/\s*\d+\s+\w+\s+(disabled|down|failed)\b/gi;
 
 /** Index of the first failure word left after healthy phrasings are blanked out, or -1. Blanking keeps offsets. */
 export function firstFlag(text: string): number {

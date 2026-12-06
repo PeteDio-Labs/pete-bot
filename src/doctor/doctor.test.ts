@@ -71,6 +71,7 @@ describe('media-doctor', () => {
 
 describe('looksWrong', () => {
   it('passes healthy phrasings and catches a failure past 400 characters', async () => {
+    for (const t of ['indexer not responding failed', 'no seeders stalled', 'not enough space low']) expect(looksWrong(t)).toBe(true);
     expect(looksWrong('tunnel disconnected, traffic unreachable')).toBe(true);
     const lead = `0 failed ${'row. '.repeat(120)}stalled`;
     expect(firstFlag(lead)).toBeGreaterThan(500);
