@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { diagnose, type DoctorCheck } from './doctor.js';
 import type { LabTool } from '../lab/tools/types.js';
 
-const ask = z.object({ title: z.string().min(1).max(200).optional(), season: z.number().int().min(0).max(100).optional(), episode: z.number().int().min(0).max(1000).optional() }).strict();
+const ask = z.object({ title: z.string().min(1).max(200).optional(), season: z.number().int().min(0).max(100).optional(), episode: z.number().int().min(0).max(1000).optional() }).strict().refine((v) => v.title || (v.season === undefined && v.episode === undefined), { message: 'season and episode need a title', path: ['title'] });
 
 function tokenOk(given: string | null, want: string): boolean {
   const a = Buffer.from(given ?? '');
@@ -15,7 +15,7 @@ function tokenOk(given: string | null, want: string): boolean {
 export function createDoctorHandler(opts: { token: string; tools: Map<DoctorCheck, LabTool> }) {
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
-    if (url.pathname === '/health') return Response.json({ ok: true, checks: [...opts.tools.keys()] });
+    if (url.pathname === '/health') return Response.json({ ok: true, checks: opts.tools.size });
     if (url.pathname !== '/v1/diagnose' || req.method !== 'POST') return Response.json({ error: 'not found' }, { status: 404 });
     const header = req.headers.get('authorization') ?? '';
     const bearer = header.startsWith('Bearer ') ? header.slice(7) : null;

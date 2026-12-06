@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { DOCTOR_CHECKS, diagnose, doctorTools, looksWrong } from './doctor.js';
+import { DOCTOR_CHECKS, diagnose, doctorTools, firstFlag, looksWrong } from './doctor.js';
 import { askDoctorTool } from '../lab/tools/doctor.js';
 import { createDoctorHandler } from './server.js';
 import { TRACERR_SPECS } from '../lab/tools/tracerr.js';
@@ -18,6 +18,7 @@ describe('media-doctor', () => {
   it('holds only the allowlisted tracerr reads and no write tool', () => {
     const t = tools();
     expect([...t.keys()].sort()).toEqual([...DOCTOR_CHECKS].sort());
+    expect([...t.keys()].sort()).toEqual(['check_disk_space', 'check_indexers', 'check_storage_pools', 'check_vpn', 'list_queue_errors', 'trace_request']);
     for (const tool of t.values()) expect(tool.readOnly).not.toBe(false);
     for (const name of DOCTOR_CHECKS) expect(TRACERR_SPECS.some((s) => s.name === name)).toBe(true);
     expect([...t.keys()].some((n) => /request_|search_missing|blocklist|update/.test(n))).toBe(false);
@@ -36,7 +37,7 @@ describe('media-doctor', () => {
   it('skips the title check when no title is given and never reports an empty pass', async () => {
     const d = await diagnose(tools());
     expect(d.findings.map((f) => f.check)).not.toContain('trace_request');
-    expect(d.summary).toBe('Read 5 of 5 checks. Nothing looks wrong.');
+    expect(d.summary).toBe('Read 5 of 5 checks. No check matched a failure word. Read each note to confirm.');
     expect(looksWrong('errors: No known data errors')).toBe(false);
     const dead = await diagnose(tools({ check_storage_pools: 'throw', check_disk_space: 'throw', check_vpn: 'throw', check_indexers: 'throw', list_queue_errors: 'throw' }));
     expect(dead.examined).toBe(0);
@@ -63,6 +64,9 @@ describe('media-doctor', () => {
 
 describe('looksWrong', () => {
   it('passes healthy phrasings and catches a failure past 400 characters', async () => {
+    expect(looksWrong('tunnel disconnected, traffic unreachable')).toBe(true);
+    const lead = `0 failed ${'row. '.repeat(120)}stalled`;
+    expect(firstFlag(lead)).toBeGreaterThan(500);
     for (const t of ['tunnel up, no leak, port matches', '0 failed, 12 ok', 'not low: 40% free', 'down: 0']) expect(looksWrong(t)).toBe(false);
     for (const t of ['indexer unhealthy', '3 errors', 'pool media SUSPENDED']) expect(looksWrong(t)).toBe(true);
     const d = await diagnose(tools({ list_queue_errors: `${'ok row. '.repeat(80)}failed to import` }));

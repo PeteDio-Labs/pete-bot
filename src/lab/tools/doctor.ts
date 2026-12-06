@@ -25,7 +25,11 @@ export function askDoctorTool(cfg: { baseUrl: string; token: string; fetch?: typ
         'media-doctor',
       );
       if (res.status === 401) throw new LabToolError('media-doctor refused the lab-agent token (HTTP 401)');
-      if (!res.ok) throw new LabToolError(`media-doctor answered HTTP ${res.status}`);
+      if (!res.ok) {
+        // A 502 carries the reasons nothing was read; pass them on.
+        const why = await res.json().then((raw: unknown) => { const b = raw as { summary?: unknown; findings?: Array<{ check?: string; note?: string }> }; return `: ${String(b.summary ?? '')} ${(b.findings ?? []).map((f) => `${f.check}: ${f.note}`).join('; ')}`.slice(0, 500); }).catch(() => '');
+        throw new LabToolError(`media-doctor answered HTTP ${res.status}${why}`);
+      }
       let body: { summary?: unknown; examined?: unknown; unreadable?: unknown };
       try {
         body = (await res.json()) as typeof body;

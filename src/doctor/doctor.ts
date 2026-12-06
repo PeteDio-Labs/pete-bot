@@ -10,7 +10,7 @@
  * title). tracerr's own text is the evidence for each.
  *
  * ⚠ SAY WHAT WAS EXAMINED. The summary names how many checks it read, how many it could not, and
- * which looked wrong, so "0 problems" and "read nothing" never look alike. A check that throws is
+ * which matched a failure word, so "0 problems" and "read nothing" never look alike. A check that throws is
  * `unreadable`, never a quiet pass.
  */
 import { tracerrTools, type TracerrConfig } from '../lab/tools/tracerr.js';
@@ -50,14 +50,15 @@ export interface DoctorQuestion {
 
 // Words in tracerr's text that mean a human should look. A heuristic, so the finding carries the
 // text itself and the summary calls it "looks wrong", not "is broken".
-const ATTENTION = /\b(suspended|degraded|faulted|offline|unhealthy|unavailable|critical|low|full|leaks?|leaking|down|backed off|backoff|disabled|failed|failing|errors?|stalled|stuck|blocked|not answering|missing|no file)\b/i;
+const ATTENTION = /\b(suspended|degraded|faulted|offline|unhealthy|unavailable|critical|low|full|leaks?|leaking|down|backed off|backoff|disabled|failed|failing|errors?|stalled|stuck|blocked|not answering|unreachable|disconnected|not connected|inaccessible|time(d)? ?out|warnings?|missing|no file)\b/i;
 // Healthy phrasings that contain a failure word: "no leak", "0 failed", "not low", "down: 0".
 const HEALTHY = /\b(no|not|without|zero|0)\s+(leaks?|errors?|failed|failing|down|low|full|stuck|blocked|missing|backoff|problems?)\b|\b(down|failed|errors?|missing|stuck|blocked|disabled)\s*[:=]\s*(0|none)\b|\b(errors?\s*:\s*)?no known (data )?errors\b|\bno (critical|warnings?)\b|\b0\s*\/\s*\d+\s+\w+\s+(disabled|down|failed)\b/gi;
 
-/** True when the text has a failure word left after healthy phrasings are removed. */
-export function looksWrong(text: string): boolean {
-  return ATTENTION.test(text.replace(HEALTHY, ' '));
+/** Index of the first failure word left after healthy phrasings are blanked out, or -1. Blanking keeps offsets. */
+export function firstFlag(text: string): number {
+  return text.replace(HEALTHY, (m) => ' '.repeat(m.length)).search(ATTENTION);
 }
+export const looksWrong = (text: string): boolean => firstFlag(text) >= 0;
 
 /** The full text, so the match sees all of it. Only the stored note is cut. */
 function noteOf(data: unknown): { text: string; failed: boolean } {
@@ -91,7 +92,7 @@ export async function diagnose(tools: Map<DoctorCheck, LabTool>, q: DoctorQuesti
         if (!text.trim()) return { check, status: 'unreadable', note: 'tracerr answered with no text' };
         const wrong = failed || looksWrong(text);
         // Show the window around the first failure word, so the note carries the reason even past 400 characters.
-        const at = wrong && !failed ? Math.max(0, text.search(ATTENTION) - 120) : 0;
+        const at = wrong && !failed ? Math.max(0, firstFlag(text) - 120) : 0;
         return { check, status: wrong ? 'attention' : 'ok', note: text.slice(at, at + 400) };
       } catch (err) {
         return { check, status: 'unreadable', note: (err as Error).message.slice(0, 300) };
@@ -103,7 +104,8 @@ export async function diagnose(tools: Map<DoctorCheck, LabTool>, q: DoctorQuesti
   const parts = [`Read ${findings.length - unreadable} of ${findings.length} checks.`];
   const none = findings.length - unreadable === 0;
   if (attention.length) parts.push(`Looks wrong: ${attention.map((f) => f.check).join(', ')}.`);
-  else parts.push(none ? 'Nothing was read, so nothing can be said.' : unreadable ? 'Nothing looks wrong among the checks read.' : 'Nothing looks wrong.');
+  // A keyword match cannot prove health, so the summary never says "nothing is wrong". Read the notes.
+  else parts.push(none ? 'Nothing was read, so nothing can be said.' : 'No check matched a failure word. Read each note to confirm.');
   if (unreadable) parts.push(`Could not read: ${findings.filter((f) => f.status === 'unreadable').map((f) => f.check).join(', ')}.`);
   return { summary: parts.join(' '), examined: findings.length - unreadable, unreadable, attention: attention.length, findings };
 }
