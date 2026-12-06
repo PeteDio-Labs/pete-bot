@@ -11,6 +11,7 @@
 import { open } from 'node:fs/promises';
 import { z } from 'zod';
 import { LabToolError, type LabTool } from './types.js';
+import { fit, queryRange, type LokiConfig } from './loki.js';
 
 /** Read at most this much from the end of the log. */
 export const ALERT_LOG_TAIL_BYTES = 4 * 1024 * 1024;
@@ -18,7 +19,14 @@ const MAX_EVENTS = 20;
 
 const ID = /^AL-[0-9A-HJKMNP-TV-Z]{5}$/;
 
-export function alertTool(logPath: string): LabTool {
+/** Logs wanted from this long before the first event to this long after the last. */
+const LOGS_BEFORE_MS = 5 * 60_000;
+const LOGS_AFTER_MS = 10 * 60_000;
+const MAX_REQUEST_IDS = 3;
+const RELATED_LINES = 60;
+const RELATED_BYTES = 8 * 1024;
+
+export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
   const input = z.object({
     // A plain string: the MCP schema builder supports no transforms. run() trims and upper-cases it.
     id: z.string().min(5).max(20).describe('The alert ID shown in the Discord message footer, such as AL-7K3F9'),
@@ -63,7 +71,11 @@ export function alertTool(logPath: string): LabTool {
       // Each event carries the request ID in scope when it was posted. The same ID sits on the
       // journal lines pete-bot wrote then, so it is the key for the logs of that request in Loki.
       const requestIds = [...new Set(events.map((e) => (e as { requestId?: string }).requestId).filter((v): v is string => typeof v === 'string'))];
-      return { source: `alert log: ${events.length} event(s) for ${id}, from ${examined}`, data: { id, requestIds, events: events.slice(-MAX_EVENTS) } };
+      const related = await relatedLogs(loki, events, requestIds);
+      return {
+        source: `alert log: ${events.length} event(s) for ${id}, from ${examined}; related logs: ${related.note}`,
+        data: { id, requestIds, events: events.slice(-MAX_EVENTS), relatedLogs: related.lines },
+      };
     },
   };
 }
@@ -94,5 +106,40 @@ async function startsOnLineBoundary(path: string, start: number): Promise<boolea
     return bytesRead === 1 && b[0] === 0x0a;
   } finally {
     await fh.close();
+  }
+}
+
+/** Loki lines that carry the alert's request IDs, from just before its first event to just after its last. Never throws. */
+async function relatedLogs(loki: LokiConfig | undefined, events: unknown[], requestIds: string[]): Promise<{ lines: unknown[]; note: string }> {
+  if (!loki) return { lines: [], note: 'not queried (LAB_LOKI_URL is unset)' };
+  if (requestIds.length === 0) return { lines: [], note: 'not queried (the alert has no request ID)' };
+  const times = events.map((e) => Date.parse(String((e as { ts?: string }).ts))).filter((t) => Number.isFinite(t));
+  if (times.length === 0) return { lines: [], note: 'not queried (no event has a readable time)' };
+  const now = (loki.now ?? Date.now)();
+  const startMs = Math.min(...times) - LOGS_BEFORE_MS;
+  const endMs = Math.min(Math.max(...times) + LOGS_AFTER_MS, now);
+  const ids = requestIds.slice(0, MAX_REQUEST_IDS);
+  try {
+    const all = [];
+    let streams = 0;
+    for (const rid of ids) {
+      const r = await queryRange(loki, `{job=~".+"} |= "${rid}"`, 0, RELATED_LINES, { startMs, endMs });
+      all.push(...r.lines);
+      streams += r.streams;
+    }
+    all.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+    const { kept, dropped } = fit(all.slice(-RELATED_LINES));
+    // Keep the whole result under the tool cap: the events and these lines share it.
+    let size = JSON.stringify(kept).length;
+    let from = 0;
+    while (size > RELATED_BYTES && from < kept.length - 1) size -= JSON.stringify(kept[from++]).length + 1;
+    const out = kept.slice(from);
+    const skipped = requestIds.length - ids.length;
+    return {
+      lines: out,
+      note: `${out.length} line(s) from ${streams} stream(s) for ${ids.length} request ID(s) between ${new Date(startMs).toISOString()} and ${new Date(endMs).toISOString()}${dropped + from ? `; ${dropped + from} oldest dropped to fit` : ''}${skipped > 0 ? `; ${skipped} more request ID(s) not queried` : ''}`,
+    };
+  } catch (err) {
+    return { lines: [], note: `Loki query failed: ${(err as Error).message}` };
   }
 }

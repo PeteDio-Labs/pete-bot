@@ -42,7 +42,7 @@ function literal(text: string): string {
 }
 const PRINTABLE = /^[\x20-\x7e]+$/;
 
-interface Line {
+export interface Line {
   ts: string;
   host?: string;
   unit?: string;
@@ -51,9 +51,15 @@ interface Line {
   line: string;
 }
 
-async function queryRange(cfg: LokiConfig, logql: string, minutes: number, limit: number): Promise<{ lines: Line[]; streams: number }> {
-  const end = (cfg.now ?? Date.now)();
-  const start = end - minutes * 60_000;
+export async function queryRange(
+  cfg: LokiConfig,
+  logql: string,
+  minutes: number,
+  limit: number,
+  window?: { startMs: number; endMs: number },
+): Promise<{ lines: Line[]; streams: number }> {
+  const end = window?.endMs ?? (cfg.now ?? Date.now)();
+  const start = window?.startMs ?? end - minutes * 60_000;
   const url = new URL('/loki/api/v1/query_range', cfg.baseUrl);
   url.searchParams.set('query', logql);
   url.searchParams.set('start', `${start}000000`);
@@ -81,7 +87,7 @@ async function queryRange(cfg: LokiConfig, logql: string, minutes: number, limit
 }
 
 /** Drop the oldest lines until the JSON fits the budget. Returns what fits and how many were dropped. */
-function fit(lines: Line[]): { kept: ReturnType<typeof shape>[]; dropped: number } {
+export function fit(lines: Line[]): { kept: ReturnType<typeof shape>[]; dropped: number } {
   const all = lines.map(shape);
   let from = 0;
   let size = JSON.stringify(all).length;
