@@ -1,6 +1,7 @@
 // Logger utility with Pino for structured JSON logging
 
 import pino, { type Logger as PinoLogger } from 'pino';
+import { currentRequestId } from './requestId.js';
 
 // Keep LogLevel enum for backwards compatibility with tests
 export enum LogLevel {
@@ -47,6 +48,11 @@ export class Logger {
     this.pino = pino({
       level: pinoLevel,
       name: prefix || undefined,
+      // Every line inside a request carries its ID (observability phase 2).
+      mixin: () => {
+        const request_id = currentRequestId();
+        return request_id ? { request_id } : {};
+      },
     });
   }
 
