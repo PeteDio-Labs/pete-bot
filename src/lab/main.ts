@@ -24,6 +24,7 @@ import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, t
 import { readKuma } from './tools/kuma.js';
 import { grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
+import { alertTool } from './tools/alerts.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { askDoctorTool } from './tools/doctor.js';
 import { proposeActionTool } from './tools/propose.js';
@@ -225,7 +226,7 @@ const handler = createLabHandler({
   model: cfg.model,
   mediaTools,
   actDownload: cfg.tracerr ? (title, season, kind) => searchMissingViaTracerr(cfg.tracerr!, title, season, { kind }) : undefined,
-  actReplace: cfg.tracerr ? (title, fileId, grabId) => replaceMovieViaTracerr(cfg.tracerr!, title, { fileId, grabId }) : undefined,
+  actReplace: cfg.tracerr ? (title, fileId, grabId, year) => replaceMovieViaTracerr(cfg.tracerr!, title, { fileId, grabId, ...(year !== undefined ? { year } : {}) }) : undefined,
   actGrabRelease: cfg.tracerr ? (title, guid, indexerId) => grabReleaseViaTracerr(cfg.tracerr!, title, { guid, indexerId }) : undefined,
   actPlexRefresh: cfg.tracerr ? (section) => refreshPlexViaTracerr(cfg.tracerr!, section) : undefined,
   actSeerrSync: cfg.tracerr ? () => seerrSyncViaTracerr(cfg.tracerr!) : undefined,
@@ -259,6 +260,7 @@ if (cfg.mcp) {
   // The Codex review tools join the MCP only. `tools` also feeds the /lab model loop, which must not be able to start a review.
   const mcpTools = new Map(tools);
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
+  if (cfg.alertLogPath) mcpTools.set('get_alert', alertTool(cfg.alertLogPath));
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,

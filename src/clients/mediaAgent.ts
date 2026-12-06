@@ -98,7 +98,7 @@ export function parseProposals(raw: unknown): Proposal[] {
       out.push({ action: 'download', kind: p.kind, title: p.title.slice(0, 120), ...(p.season !== undefined ? { season: p.season as number } : {}), ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 200) } : {}), label, confirm: true });
     } else if (p.action === 'replace' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && Number.isInteger(p.fileId) && Number.isInteger(p.grabId) && typeof p.release === 'string' && p.release) {
       // The title is the exact string the dry run resolved: never shortened, only display text is.
-      out.push({ action: 'replace', title: p.title, fileId: p.fileId as number, grabId: p.grabId as number, file: typeof p.file === 'string' ? p.file : null, release: p.release, label, confirm: true });
+      out.push({ action: 'replace', title: p.title, ...(Number.isInteger(p.year) ? { year: p.year as number } : {}), fileId: p.fileId as number, grabId: p.grabId as number, file: typeof p.file === 'string' ? p.file : null, release: p.release, label, confirm: true });
     } else if (p.action === 'grab_release' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && typeof p.guid === 'string' && p.guid && p.guid.length <= 500 && Number.isInteger(p.indexerId) && typeof p.release === 'string' && p.release && Number.isInteger(p.seeders)) {
       out.push({ action: 'grab_release', title: p.title, guid: p.guid, indexerId: p.indexerId as number, release: p.release, seeders: p.seeders as number, label, confirm: true });
     } else if (p.action === 'plex_refresh' && (p.section === 'Movies' || p.section === 'TV Shows') && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200) {
@@ -183,7 +183,7 @@ export async function actDownload(
 /** Asks lab-agent to replace one movie's file after a Confirm tap. */
 export async function actReplace(
   title: string,
-  target: { fileId: number; grabId: number },
+  target: { fileId: number; grabId: number; year?: number },
   cfg: MediaClientConfig,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ActOutcome> {
@@ -193,7 +193,7 @@ export async function actReplace(
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
       method: 'POST',
       headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
-      body: JSON.stringify({ action: 'replace', title, fileId: target.fileId, grabId: target.grabId }),
+      body: JSON.stringify({ action: 'replace', title, fileId: target.fileId, grabId: target.grabId, ...(target.year !== undefined ? { year: target.year } : {}) }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {

@@ -47,7 +47,7 @@ export interface LabServerDeps {
   /** The confirmed download search: tracerr's request_missing_search for one title. Absent, a download act answers 404. */
   actDownload?: (title: string, season?: number, kind?: 'series' | 'movie') => Promise<string>;
   /** The confirmed movie replacement: tracerr's request_replace_movie. Absent, a replace act answers 404. */
-  actReplace?: (title: string, fileId: number, grabId: number) => Promise<string>;
+  actReplace?: (title: string, fileId: number, grabId: number, year?: number) => Promise<string>;
   /** The confirmed grab of one release held only by the seeder minimum: tracerr's request_grab_release. Absent, a grab_release act answers 404. */
   actGrabRelease?: (title: string, guid: string, indexerId: number) => Promise<string>;
   /** The confirmed Plex library scan: tracerr's request_plex_refresh. Absent, a plex_refresh act answers 404. */
@@ -77,7 +77,7 @@ const ActBody = z.union([
   z.object({ action: z.literal('grab_release'), title: z.string().trim().min(1).max(200), guid: z.string().min(1).max(500), indexerId: z.number().int().min(0) }).strict(),
   z.object({ action: z.literal('plex_refresh'), section: z.enum(['Movies', 'TV Shows']) }).strict(),
   z.object({ action: z.literal('seerr_sync') }).strict(),
-  z.object({ action: z.literal('replace'), title: z.string().trim().min(1).max(200), fileId: z.number().int().min(0), grabId: z.number().int().min(0) }).strict(),
+  z.object({ action: z.literal('replace'), title: z.string().trim().min(1).max(200), fileId: z.number().int().min(0), grabId: z.number().int().min(0), year: z.number().int().min(1888).max(2200).optional() }).strict(),
   z.object({ action: z.literal('download'), title: z.string().trim().min(1).max(200), season: z.number().int().min(0).max(100).optional(), kind: z.enum(['series', 'movie']).optional() }).strict(),
 ]);
 const CHECK_TIMEOUT_MS = 10_000;
@@ -171,7 +171,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
           log('media act done', { action: 'seerr_sync' });
         } else if ('action' in body && body.action === 'replace') {
           if (!deps.actReplace) return json({ error: 'movie replacement is not configured' }, 404);
-          message = await deps.actReplace(body.title, body.fileId, body.grabId);
+          message = await deps.actReplace(body.title, body.fileId, body.grabId, body.year);
           log('media act done', { action: 'replace', titleLength: body.title.length });
         } else if ('action' in body) {
           if (!deps.actDownload) return json({ error: 'downloads are not configured' }, 404);

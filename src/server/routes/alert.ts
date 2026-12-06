@@ -44,6 +44,7 @@ import {
 import { alertDms, alertBatchesOpen, alertDecisions } from '../../metrics/index.js';
 import { scheduleDecider, type MaintenanceDecider } from '../decider.js';
 import { addSample, deadlineMs, stats } from '../baseline.js';
+import { alertShortId, recordAlert, standaloneAlertId } from '../alertLog.js';
 import { triageNote, type Triager } from '../triage.js';
 
 /** Discord refuses an embed description over 4096 characters. Leave room for the code block of a single monitor. */
@@ -119,7 +120,23 @@ function renderBatch(batch: AlertBatch, detail: string, now = Date.now()): Embed
   // The probe's own message is worth showing for one monitor and unreadable for eight.
   const body = single && detail ? `${lines.join('\n')}\n\`\`\`${detail.slice(0, 900)}\`\`\`` : lines.join('\n');
   embed.setDescription(body.slice(0, 4000));
+  // The ID is the same on every edit of this message.
+  embed.setFooter({ text: alertShortId(batch.id) });
   return embed;
+}
+
+/** Log what a batch's message showed, after Discord took it. The probe detail is kept only for one monitor, as the embed does. */
+function recordBatch(batch: AlertBatch, detail: string): void {
+  const names = Object.keys(batch.monitors);
+  const recovered = Object.values(batch.monitors).every((m) => m.recoveredAt !== undefined);
+  recordAlert(recovered ? 'up' : 'down', alertShortId(batch.id), names, names.length === 1 ? detail : '');
+}
+
+/** Footer for an embed that belongs to no batch. The returned function logs it once the DM is out. */
+function stampStandalone(embed: Embed, kind: 'down' | 'up' | 'info', monitor: string, detail: string): () => void {
+  const id = standaloneAlertId(monitor);
+  embed.setFooter({ text: id });
+  return () => recordAlert(kind, id, [monitor], detail);
 }
 
 async function editInPlace(dm: DMChannel, messageId: string, embed: Embed): Promise<boolean> {
@@ -173,7 +190,11 @@ export function createAlertHandler(
     return run;
   }
   const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
-    serial(batch.id, () => editInPlace(dm, batch.messageId!, renderBatch(batch, detail)));
+    serial(batch.id, async () => {
+      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail));
+      if (ok) recordBatch(batch, detail);
+      return ok;
+    });
 
   /**
    * After the DM is out, ask the model for a hint and edit it in. Never awaited by the webhook, never throws,
@@ -222,6 +243,7 @@ export function createAlertHandler(
       return { action: 'edited' as const, messageId: batch.messageId };
     }
     const sent = await dm.send({ embeds: [renderBatch(batch, detail)] });
+    recordBatch(batch, detail);
     attachMessage(batch.id, dm.id, sent.id);
     alertDms.inc({ action: 'sent', status: 'success' });
     alertBatchesOpen.set(size());
@@ -264,7 +286,9 @@ export function createAlertHandler(
           .setTitle(`🟢 UP — ${monitor}`)
           .setDescription(`recovered after ${humanise(took)}\n${note}`)
           .setTimestamp(new Date());
+        const record = stampStandalone(embed, 'up', monitor, note);
         await dm.send({ embeds: [embed] });
+        record();
         alertDms.inc({ action: 'sent', status: 'success' });
         takeHold(monitor);
         logger.info(`[alert] decision=deadline monitor=${monitor} window="${hold.window}" recoveredAfterMs=${hold.upAt - hold.since} outcome=recovered_late`);
@@ -409,8 +433,9 @@ export function createAlertHandler(
         return (await user.createDM()) as DMChannel;
       }, { tries: 3, baseMs: 1000 });
 
-      const deliver = async (embed: Embed, batchId?: string) => {
+      const deliver = async (embed: Embed, batchId?: string, after?: () => void) => {
         const sent = await dm.send({ embeds: [embed] });
+        after?.();
         if (batchId) attachMessage(batchId, dm.id, sent.id);
         alertDms.inc({ action: 'sent', status: 'success' });
         alertBatchesOpen.set(size());
@@ -449,7 +474,8 @@ export function createAlertHandler(
           ? renderBatch(orphan.batch, detail)
           : new EmbedBuilder().setColor(COLOR_UP).setTitle(`🟢 UP — ${monitor}`).setTimestamp(new Date());
         if (!orphan && detail) embed.setDescription(`\`\`\`${detail.slice(0, 900)}\`\`\``);
-        await deliver(embed, orphan?.batch.id);
+        const after = orphan ? () => recordBatch(orphan.batch, detail) : stampStandalone(embed, 'up', monitor, detail);
+        await deliver(embed, orphan?.batch.id, after);
         return;
       }
 
@@ -460,7 +486,7 @@ export function createAlertHandler(
         .setTitle(`🟡 ${monitor}`)
         .setTimestamp(new Date());
       if (detail) embed.setDescription(`\`\`\`${detail.slice(0, 900)}\`\`\``);
-      await deliver(embed);
+      await deliver(embed, undefined, stampStandalone(embed, 'info', monitor, detail));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       alertDms.inc({ action: down ? 'sent' : 'edited', status: 'failure' });
