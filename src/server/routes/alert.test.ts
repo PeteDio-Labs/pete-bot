@@ -709,6 +709,45 @@ describe('triage hint (PET-964)', () => {
     }
   });
 
+  it('asks again after the limiter skipped the call, after a failed edit, and after a recovery in the same message', async () => {
+    const { TRIAGE_BUSY } = await import('../triage.js');
+    // The limiter skipped the first call: the model was never asked, so the next heartbeat asks.
+    let d = fakeDiscord();
+    let calls = 0;
+    let app = await appWithTriager(d.client, async () => (++calls === 1 ? TRIAGE_BUSY : act()));
+    await post(app, downPayload('vault')).expect(200);
+    await nap(30);
+    await post(app, downPayload('vault')).expect(200);
+    await nap(30);
+    expect(calls).toBe(2);
+    expect(JSON.stringify(d.edit.mock.calls.at(-1))).toContain('restart the unit');
+
+    // The edit that would show the hint failed: the next heartbeat asks again.
+    reset();
+    d = fakeDiscord();
+    calls = 0;
+    d.messages.fetch.mockRejectedValueOnce(new Error('discord 500'));
+    app = await appWithTriager(d.client, async () => { calls++; return act(); });
+    await post(app, downPayload('vault')).expect(200);
+    await nap(30);
+    await post(app, downPayload('vault')).expect(200);
+    await nap(30);
+    expect(calls).toBe(2);
+
+    // DOWN, UP, DOWN inside one message is a second outage, and it gets its own call.
+    reset();
+    d = fakeDiscord();
+    calls = 0;
+    app = await appWithTriager(d.client, async () => { calls++; return { act: false, why: 'blip', step: '' }; });
+    await post(app, downPayload('vault')).expect(200);
+    await nap(30);
+    await post(app, upPayload('vault')).expect(200);
+    await nap(5);
+    await post(app, downPayload('vault')).expect(200);
+    await nap(30);
+    expect(calls).toBe(2);
+  });
+
   it('adds no hint once the monitor has recovered', async () => {
     const d = fakeDiscord();
     let release!: () => void;
