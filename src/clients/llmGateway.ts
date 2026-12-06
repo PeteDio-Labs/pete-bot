@@ -1,5 +1,5 @@
 /**
- * Client for petedio-llm, the model gateway (PET-964). It sends one Ollama-shaped chat request to
+ * Client for llm-gateway, the model gateway (PET-964). It sends one Ollama-shaped chat request to
  * `POST /v1/chat` and hands back the reply in Ollama's own shape, so callers keep their parsing.
  *
  * ⚠ ONE FALLBACK, AND ONLY ONE. A gateway that cannot be reached at all throws `GatewayUnreachable`,

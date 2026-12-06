@@ -96,7 +96,7 @@ write, **Checks** and **Commit statuses** read, and **Metadata** read.
 ## Triage on Kuma alerts
 
 `src/server/triage.ts` holds the local-model triage: it asks an Ollama server (`TRIAGE_OLLAMA_URL`, `TRIAGE_MODEL`
-default `qwen3:8b`, `TRIAGE_TIMEOUT_MS` default 4000, clamped to 500 to 15000; with `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN` both set the call goes through petedio-llm as caller `kuma-triage`, and Ollama direct is only the fallback for an unreachable gateway; the alert route does not call triage yet) whether you must act, strips links,
+default `qwen3:8b`, `TRIAGE_TIMEOUT_MS` default 4000, clamped to 500 to 15000; with `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN` both set the call goes through llm-gateway as caller `kuma-triage`, and Ollama direct is only the fallback for an unreachable gateway; the alert route does not call triage yet) whether you must act, strips links,
 markdown and mentions from the reply, and caps each field. **It is not wired into `/v1/alert` yet.** A hint added after
 the DM has to be serialised with every heartbeat edit of the same batch and kept inside Discord's embed limit on every
 later render, and that design ships in its own PR. Until then a Kuma DOWN is the plain DM.
@@ -172,7 +172,7 @@ something must exist, returns an error, never an empty success.
 | `POST /v1/ask` | Takes `{"question": "..."}` with the ask bearer, runs the agent loop, and answers with the text, the tools it called, and the tokens it used |
 | `GET /health` | One flag per dependency: model (Ollama's `/api/tags`, which proves the model is pulled and spends nothing), proxmox, vault clone, kuma. HTTP 503 unless all are up |
 
-The loop calls the local Qwen model on Ollama (`LAB_OLLAMA_URL`, default model `qwen3:8b`). With `LAB_LLM_GATEWAY_URL` and `LAB_LLM_GATEWAY_TOKEN` both set, each call goes through petedio-llm's `POST /v1/chat` instead, so it is queued and audited as caller `lab-agent`. Only an unreachable gateway falls back to Ollama direct, and the log says so. A gateway that answers with an error does not fall back, with at most 8 model turns,
+The loop calls the local Qwen model on Ollama (`LAB_OLLAMA_URL`, default model `qwen3:8b`). With `LAB_LLM_GATEWAY_URL` and `LAB_LLM_GATEWAY_TOKEN` both set, each call goes through llm-gateway's `POST /v1/chat` instead, so it is queued and audited as caller `lab-agent`. Only an unreachable gateway falls back to Ollama direct, and the log says so. A gateway that answers with an error does not fall back, with at most 8 model turns,
 1,024 output tokens per turn, and an 80-second deadline per answer, inside pete-bot's 120-second
 wait. The last turn offers no tools, so the model answers from what it read. A tool error
 reaches the model marked as an error. An answer that hit a limit, was cut or came back empty
