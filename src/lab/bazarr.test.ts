@@ -334,9 +334,47 @@ describe('replacing a wrong movie', () => {
       createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actReplace, actBazarr: undefined });
     const req = (body: unknown = { action: 'replace', title: 'Y', fileId: 70, grabId: 900 }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
     expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
-    expect(act).toHaveBeenCalledWith('Y', 70, 900);
+    expect(act).toHaveBeenCalledWith('Y', 70, 900, undefined);
     expect((await mk(act)(req({ action: 'replace', title: 'Y' }))).status).toBe(400);
     expect((await mk(undefined)(req())).status).toBe(404);
+  });
+  const TWINS = { data: [{ radarrId: 7, title: 'The Runner', year: '2026', missing_subtitles: [] }, { radarrId: 8, title: 'Runner', year: '2019', missing_subtitles: [] }, { radarrId: 9, title: 'Never After Dark', year: '2024', missing_subtitles: [] }] };
+  const twinRouter = () => router({ '/api/movies': () => json(TWINS) }) as never;
+
+  it('turns two movies that share a title for tracerr into a card with their years', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: twinRouter() }, tracerr(DRY));
+    const before = bodies.length;
+    const res = await callTool(t, { action: 'replace', title: 'The Runner' });
+    const p = res.ok && proposalOf(res.text);
+    expect(p).toMatchObject({ action: 'choose', confirm: false });
+    expect((p as unknown as { options: Array<{ label: string; reply: string }> }).options).toEqual([
+      { label: 'The Runner (2026)', reply: 'Replace the file of the movie The Runner (2026)' },
+      { label: 'Runner (2019)', reply: 'Replace the file of the movie Runner (2019)' },
+    ]);
+    expect(bodies.length).toBe(before); // no tracerr call: nothing to dry-run until the user picks
+  });
+  it('carries the year to tracerr once it is named, on the dry run and the card', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: twinRouter() }, tracerr(DRY));
+    const res = await callTool(t, { action: 'replace', title: 'Runner', year: 2019 });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'replace', title: 'Runner', year: 2019 });
+    expect(bodies.at(-1)).toMatchObject({ title: 'Runner', year: 2019, dry_run: true });
+  });
+  it('sends no year when the title is not shared', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: twinRouter() }, tracerr(DRY));
+    const res = await callTool(t, { action: 'replace', title: 'Never After Dark' });
+    expect(res.ok && proposalOf(res.text).year).toBeUndefined();
+    expect(bodies.at(-1)).not.toHaveProperty('year');
+  });
+  it('tells the model to answer plainly when a title is not in the library, with no card prompt', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'download', title: 'The Bear', season: 9 });
+    expect(!res.ok && res.error).toContain('is not in the library');
+    expect(!res.ok && res.error).toContain('Do not call choose');
+  });
+  it('wraps a tracerr refusal so the model answers in one plain sentence', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Radarr has no file for "Never After Dark", so there is nothing to replace. Nothing was changed.'));
+    const res = await callTool(t, { action: 'replace', title: 'Never After Dark' });
+    expect(!res.ok && res.error).toContain('Tell the user why in one plain sentence');
   });
 });
 

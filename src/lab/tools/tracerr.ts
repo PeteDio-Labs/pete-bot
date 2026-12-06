@@ -215,9 +215,9 @@ export interface ReplacePreview {
  * The dry run of `request_replace_movie`: nothing changes. The reply names the file and the release and ends with a
  * DETAILS line of JSON; a reply without it is refused, so no card is built without the ids it needs.
  */
-export async function previewReplaceViaTracerr(cfg: TracerrConfig, title: string): Promise<ReplacePreview> {
+export async function previewReplaceViaTracerr(cfg: TracerrConfig, title: string, year?: number): Promise<ReplacePreview> {
   if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
-  const text = await tracerrWrite(cfg, 'request_replace_movie', { title, dry_run: true }, 'replacement');
+  const text = await tracerrWrite(cfg, 'request_replace_movie', { title, ...(year !== undefined ? { year } : {}), dry_run: true }, 'replacement');
   if (!/^Dry run: would delete/i.test(text)) throw new LabToolError(`tracerr would not replace the movie: ${text.slice(0, 300)}`);
   const m = /\nDETAILS (\{.*\})\s*$/s.exec(text);
   let d: { file_id?: unknown; grab_id?: unknown; file?: unknown; release?: unknown } = {};
@@ -238,10 +238,10 @@ export async function previewReplaceViaTracerr(cfg: TracerrConfig, title: string
  * ⚠ IT DELETES A FILE. Only POST /v1/media/act reaches it, after you tapped Confirm. It names the file id and grab id
  * the card showed; tracerr refuses when either changed, and only a reply that says the file was deleted counts as done.
  */
-export async function replaceMovieViaTracerr(cfg: TracerrConfig, title: string, target: { fileId: number; grabId: number }): Promise<string> {
+export async function replaceMovieViaTracerr(cfg: TracerrConfig, title: string, target: { fileId: number; grabId: number; year?: number }): Promise<string> {
   if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
   if (!Number.isInteger(target.fileId) || !Number.isInteger(target.grabId)) throw new LabToolError('tracerr: a replacement needs the file and grab ids from the dry run');
-  const text = await tracerrWrite(cfg, 'request_replace_movie', { title, expect_file_id: target.fileId, expect_grab_id: target.grabId, dry_run: false }, 'replacement');
+  const text = await tracerrWrite(cfg, 'request_replace_movie', { title, ...(target.year !== undefined ? { year: target.year } : {}), expect_file_id: target.fileId, expect_grab_id: target.grabId, dry_run: false }, 'replacement');
   if (!/^Radarr accepted: deleted/.test(text)) throw new LabToolError(`tracerr did not replace the movie: ${text.slice(0, 400)}`);
   return text.slice(0, 600);
 }
