@@ -142,3 +142,58 @@ describe('guarantees', () => {
     expect(res.data.events).toHaveLength(1);
   });
 });
+
+describe('get_alert related logs', () => {
+  function lokiBody(line: string) {
+    return { status: 'success', data: { result: [{ stream: { host: 'pete-bot', unit: 'pete-bot.service', job: 'journald' }, values: [[`${Date.now()}000000`, line]] }] } };
+  }
+  it('queries Loki for the request ID around the alert time and reports what it read', async () => {
+    const path = tmpLog();
+    config.alerts.logPath = path;
+    withRequestId('req-abcdef12', () => recordAlert('down', 'AL-22222', ['vault'], 'down'));
+    let url = '';
+    const fetchFn = (async (u: string) => {
+      url = u;
+      return new Response(JSON.stringify(lokiBody('probe failed Bearer abc.def.ghi request_id=req-abcdef12')));
+    }) as unknown as typeof fetch;
+    const res = (await alertTool(path, { baseUrl: 'http://loki:3100', fetch: fetchFn }).run({ id: 'AL-22222' })) as { source: string; data: { relatedLogs: { line: string }[] } };
+    expect(decodeURIComponent(url).replace(/\+/g, ' ')).toContain('|= "req-abcdef12"');
+    expect(res.data.relatedLogs).toHaveLength(1);
+    expect(res.data.relatedLogs[0]?.line).not.toContain('abc.def.ghi');
+    expect(res.source).toMatch(/related logs: 1 line\(s\) from 1 stream\(s\) for 1 request ID/);
+  });
+  it('still answers when Loki fails, and says so', async () => {
+    const path = tmpLog();
+    config.alerts.logPath = path;
+    withRequestId('req-abcdef12', () => recordAlert('down', 'AL-33333', ['vault'], 'down'));
+    const fetchFn = (async () => new Response('x', { status: 500 })) as unknown as typeof fetch;
+    const res = (await alertTool(path, { baseUrl: 'http://loki:3100', fetch: fetchFn }).run({ id: 'AL-33333' })) as { source: string; data: { events: unknown[]; relatedLogs: unknown[] } };
+    expect(res.data.events).toHaveLength(1);
+    expect(res.data.relatedLogs).toEqual([]);
+    expect(res.source).toContain('Loki query failed');
+  });
+  it('says not queried when Loki is unset', async () => {
+    const path = tmpLog();
+    config.alerts.logPath = path;
+    withRequestId('req-abcdef12', () => recordAlert('down', 'AL-44444', ['vault'], 'down'));
+    const res = (await alertTool(path).run({ id: 'AL-44444' })) as { source: string };
+    expect(res.source).toContain('LAB_LOKI_URL is unset');
+  });
+});
+
+describe('get_alert related logs guards', () => {
+  it('sends no query for a request ID that is not shaped like pete-bot\'s own', async () => {
+    const path = tmpLog();
+    config.alerts.logPath = path;
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, `${JSON.stringify({ ts: new Date().toISOString(), id: 'AL-55555', kind: 'down', monitors: ['x'], detail: '', requestId: 'x"} |= "' })}\n`);
+    let called = false;
+    const fetchFn = (async () => {
+      called = true;
+      return new Response('{}');
+    }) as unknown as typeof fetch;
+    const res = (await alertTool(path, { baseUrl: 'http://loki:3100', fetch: fetchFn }).run({ id: 'AL-55555' })) as { source: string };
+    expect(called).toBe(false);
+    expect(res.source).toContain('no request ID');
+  });
+});

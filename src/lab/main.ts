@@ -263,7 +263,7 @@ if (cfg.mcp) {
   const mcpTools = new Map(tools);
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
   if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki)]) mcpTools.set(t.name, t);
-  if (cfg.alertLogPath) mcpTools.set('get_alert', alertTool(cfg.alertLogPath));
+  if (cfg.alertLogPath) mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,
