@@ -740,3 +740,31 @@ describe('triage hint (PET-964)', () => {
     expect(d.edit).not.toHaveBeenCalled();
   });
 });
+
+describe('alert ID (observability)', () => {
+  it('shows one AL- ID in the footer, logs it after the DM, and keeps it on the recovery edit', async () => {
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'alertid-'));
+    const saved = config.alerts.logPath;
+    config.alerts.logPath = join(dir, 'alert-events.jsonl');
+    try {
+      const { client, send, edit } = fakeDiscord();
+      const app = createApp(client);
+      const post = (body: object) => request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).set('x-request-id', 'kuma-req-0001').send(body).expect(200);
+      await post(downPayload('vault', 'connect refused token=abc999'));
+      const footer = (send.mock.calls[0] as unknown as [{ embeds: { data: { footer: { text: string } } }[] }])[0].embeds[0]!.data.footer.text;
+      expect(footer).toMatch(/^AL-[0-9A-HJKMNP-TV-Z]{5}$/);
+      await post(upPayload('vault'));
+      expect(edit).toHaveBeenCalled();
+      const lines = readFileSync(config.alerts.logPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(lines.map((l) => l.kind)).toEqual(['down', 'up']);
+      expect(lines.every((l) => l.id === footer && l.requestId === 'kuma-req-0001')).toBe(true);
+      expect(JSON.stringify(lines)).not.toContain('abc999');
+    } finally {
+      config.alerts.logPath = saved;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -71,6 +71,8 @@ const EnvSchema = z.object({
   // it is pete-bot's CODEX_REVIEW_BEARER_TOKEN, which opens /v1/codex-review alone.
   LAB_CODEX_REVIEW_URL: z.string().url().default('http://127.0.0.1:3015/v1/codex-review'),
   LAB_CODEX_REVIEW_TOKEN: TOKEN.optional(),
+  // get_alert (the lab MCP only): pete-bot's append-only alert log on this host. Offered when set.
+  LAB_ALERT_LOG_PATH: z.string().min(1).optional(),
   // tracerr, for the media assistant (PET-869). 237 reaches its own LAN address through the
   // `lo` allowlist rule. The tools are offered only when the token is set, and the token is
   // lab-agent's own caller (`token_lab-agent`), never pete-bot's.
@@ -114,6 +116,8 @@ export interface LabConfig {
   doctor: { baseUrl: string; token: string } | null;
   /** null while no token is set: the MCP then offers no Codex review tools. */
   codexReview: { url: string; token: string } | null;
+  /** null while no path is set: the MCP then offers no get_alert. */
+  alertLogPath: string | null;
   /** The toolkits the media assistant offers (LAB_MEDIA_TOOLKITS). Every kit when unset. */
   mediaToolkits: string[];
   /** null while LAB_METRICS_HOST is unset: /metrics then answers on loopback only. */
@@ -204,6 +208,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     doctor: e.LAB_DOCTOR_TOKEN ? { baseUrl: e.LAB_DOCTOR_URL.replace(/\/$/, ''), token: e.LAB_DOCTOR_TOKEN } : null,
     search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN } : null,
     codexReview: e.LAB_CODEX_REVIEW_TOKEN ? { url: e.LAB_CODEX_REVIEW_URL, token: e.LAB_CODEX_REVIEW_TOKEN } : null,
+    alertLogPath: e.LAB_ALERT_LOG_PATH ?? null,
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),
     metrics: e.LAB_METRICS_HOST ? { host: e.LAB_METRICS_HOST, port: e.LAB_METRICS_PORT, peer: e.LAB_METRICS_PEER } : null,
     tracerr: e.LAB_MTRACE_TOKEN ? { baseUrl: e.LAB_MTRACE_URL.replace(/\/$/, ''), token: e.LAB_MTRACE_TOKEN } : null,

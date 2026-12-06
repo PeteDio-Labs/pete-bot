@@ -35,6 +35,8 @@ interface Config {
      * and posts the recovery separately.
      */
     statePath: string;
+    /** Append-only JSONL of every alert posted, keyed by its short ID. Empty means no lookup. */
+    logPath: string;
     /**
      * PET-492 — windows in which a DOWN is held instead of sent. petedio-iac renders them
      * from the backup schedule. Empty turns the hold off. A malformed value throws at
@@ -146,6 +148,7 @@ export const config: Config = {
   alerts: {
     coalesceMs: parseInt(getEnvVar('ALERT_COALESCE_MS', '60000'), 10),
     statePath: getEnvVar('ALERT_STATE_PATH', ''),
+    logPath: getEnvVar('ALERT_LOG_PATH', ''),
     maintenanceWindows: parseWindows(getEnvVar('ALERT_MAINTENANCE_WINDOWS', '')),
     // The longest nightly recovery on record is 100 s, so 5 minutes suppresses every ordinary night.
     maintenanceDeadlineMs: positiveInt('ALERT_MAINTENANCE_DEADLINE_MS', '300000'),
