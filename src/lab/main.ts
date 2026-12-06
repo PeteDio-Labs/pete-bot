@@ -22,6 +22,7 @@ import { HostIndex } from './tools/hosts.js';
 import { StagingClock, alertText, type GuestReading, type StagingState } from './stagingClock.js';
 import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, type DriftOutcome } from './drift.js';
 import { readKuma } from './tools/kuma.js';
+import { httpProbeTool } from './tools/http.js';
 import { searchMissingViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
@@ -247,6 +248,13 @@ if (cfg.mcp) {
   // The Codex review tools join the MCP only. `tools` also feeds the /lab model loop, which must not be able to start a review.
   const mcpTools = new Map(tools);
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
+  // PET-815: threads and the Mac gate Plex patching on who is watching. This is the one tracerr read the MCP serves; the lab loop keeps its own media tools.
+  if (cfg.tracerr) {
+    const nowPlaying = tracerrTools(cfg.tracerr).find((t) => t.name === 'get_now_playing');
+    if (nowPlaying) mcpTools.set(nowPlaying.name, nowPlaying);
+  }
+  const probe = httpProbeTool();
+  mcpTools.set(probe.name, probe);
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,
