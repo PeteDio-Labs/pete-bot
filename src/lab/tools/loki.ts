@@ -34,7 +34,7 @@ export interface LokiConfig {
 
 const HOST = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const UNIT = /^[A-Za-z0-9@._-]{1,60}$/;
-const REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
+export const REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
 
 /** A string safe inside a LogQL double-quoted literal: printable ASCII, no quote or backslash tricks. */
 function literal(text: string): string {

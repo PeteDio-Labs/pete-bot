@@ -180,3 +180,20 @@ describe('get_alert related logs', () => {
     expect(res.source).toContain('LAB_LOKI_URL is unset');
   });
 });
+
+describe('get_alert related logs guards', () => {
+  it('sends no query for a request ID that is not shaped like pete-bot\'s own', async () => {
+    const path = tmpLog();
+    config.alerts.logPath = path;
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, `${JSON.stringify({ ts: new Date().toISOString(), id: 'AL-55555', kind: 'down', monitors: ['x'], detail: '', requestId: 'x"} |= "' })}\n`);
+    let called = false;
+    const fetchFn = (async () => {
+      called = true;
+      return new Response('{}');
+    }) as unknown as typeof fetch;
+    const res = (await alertTool(path, { baseUrl: 'http://loki:3100', fetch: fetchFn }).run({ id: 'AL-55555' })) as { source: string };
+    expect(called).toBe(false);
+    expect(res.source).toContain('no request ID');
+  });
+});

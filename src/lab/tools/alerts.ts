@@ -11,7 +11,7 @@
 import { open } from 'node:fs/promises';
 import { z } from 'zod';
 import { LabToolError, type LabTool } from './types.js';
-import { fit, queryRange, type LokiConfig } from './loki.js';
+import { fit, queryRange, REQUEST_ID, type LokiConfig } from './loki.js';
 
 /** Read at most this much from the end of the log. */
 export const ALERT_LOG_TAIL_BYTES = 4 * 1024 * 1024;
@@ -24,7 +24,7 @@ const LOGS_BEFORE_MS = 5 * 60_000;
 const LOGS_AFTER_MS = 10 * 60_000;
 const MAX_REQUEST_IDS = 3;
 const RELATED_LINES = 60;
-const RELATED_BYTES = 8 * 1024;
+const RELATED_BYTES = 6 * 1024; // the events (up to 20) share the 16 KiB tool cap
 
 export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
   const input = z.object({
@@ -110,7 +110,9 @@ async function startsOnLineBoundary(path: string, start: number): Promise<boolea
 }
 
 /** Loki lines that carry the alert's request IDs, from just before its first event to just after its last. Never throws. */
-async function relatedLogs(loki: LokiConfig | undefined, events: unknown[], requestIds: string[]): Promise<{ lines: unknown[]; note: string }> {
+async function relatedLogs(loki: LokiConfig | undefined, events: unknown[], allIds: string[]): Promise<{ lines: unknown[]; note: string }> {
+  // The log is a file: only an ID shaped like pete-bot's own may reach a LogQL query.
+  const requestIds = allIds.filter((r) => REQUEST_ID.test(r));
   if (!loki) return { lines: [], note: 'not queried (LAB_LOKI_URL is unset)' };
   if (requestIds.length === 0) return { lines: [], note: 'not queried (the alert has no request ID)' };
   const times = events.map((e) => Date.parse(String((e as { ts?: string }).ts))).filter((t) => Number.isFinite(t));
@@ -120,13 +122,9 @@ async function relatedLogs(loki: LokiConfig | undefined, events: unknown[], requ
   const endMs = Math.min(Math.max(...times) + LOGS_AFTER_MS, now);
   const ids = requestIds.slice(0, MAX_REQUEST_IDS);
   try {
-    const all = [];
-    let streams = 0;
-    for (const rid of ids) {
-      const r = await queryRange(loki, `{job=~".+"} |= "${rid}"`, 0, RELATED_LINES, { startMs, endMs });
-      all.push(...r.lines);
-      streams += r.streams;
-    }
+    const results = await Promise.all(ids.map((rid) => queryRange(loki, `{job=~".+"} |= "${rid}"`, 0, RELATED_LINES, { startMs, endMs })));
+    const all = results.flatMap((r) => r.lines);
+    const streams = results.reduce((n, r) => n + r.streams, 0);
     all.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
     const { kept, dropped } = fit(all.slice(-RELATED_LINES));
     // Keep the whole result under the tool cap: the events and these lines share it.
