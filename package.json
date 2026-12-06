@@ -9,6 +9,7 @@
     "start": "bun dist/index.js",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "replay": "bun run src/lab/machine/replay/run.ts",
     "lint": "eslint src/",
     "clean": "rm -rf dist",
     "test": "bun test",
