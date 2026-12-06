@@ -52,6 +52,8 @@ export interface LabServerDeps {
   actGrabRelease?: (title: string, guid: string, indexerId: number) => Promise<string>;
   /** The confirmed Plex library scan: tracerr's request_plex_refresh. Absent, a plex_refresh act answers 404. */
   actPlexRefresh?: (section: 'Movies' | 'TV Shows') => Promise<string>;
+  /** The confirmed seerr availability sync: tracerr's request_seerr_sync. Absent, a seerr_sync act answers 404. */
+  actSeerrSync?: () => Promise<string>;
   /** One drift run, single-flight (PET-671). Absent, POST /v1/drift/run answers 404. */
   runDrift?: () => Promise<DriftOutcome>;
   /** The staging clock's last state. Absent, GET /v1/staging answers 404. */
@@ -74,6 +76,7 @@ const ActBody = z.union([
   z.object({ kind: z.enum(['series', 'movie']), id: z.number().int().min(0).max(10_000_000) }).strict(),
   z.object({ action: z.literal('grab_release'), title: z.string().trim().min(1).max(200), guid: z.string().min(1).max(500), indexerId: z.number().int().min(0) }).strict(),
   z.object({ action: z.literal('plex_refresh'), section: z.enum(['Movies', 'TV Shows']) }).strict(),
+  z.object({ action: z.literal('seerr_sync') }).strict(),
   z.object({ action: z.literal('replace'), title: z.string().trim().min(1).max(200), fileId: z.number().int().min(0), grabId: z.number().int().min(0), year: z.number().int().min(1888).max(2200).optional() }).strict(),
   z.object({ action: z.literal('download'), title: z.string().trim().min(1).max(200), season: z.number().int().min(0).max(100).optional(), kind: z.enum(['series', 'movie']).optional() }).strict(),
 ]);
@@ -141,13 +144,13 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
       return new Response(await deps.metrics.register.metrics(), { headers: { 'content-type': deps.metrics.register.contentType } });
     }
 
-    if (url.pathname === '/v1/media/act' && (deps.actBazarr || deps.actDownload || deps.actReplace || deps.actGrabRelease || deps.actPlexRefresh)) {
+    if (url.pathname === '/v1/media/act' && (deps.actBazarr || deps.actDownload || deps.actReplace || deps.actGrabRelease || deps.actPlexRefresh || deps.actSeerrSync)) {
       if (req.method !== 'POST') return json({ error: 'use POST' }, 405);
       if (!authorized(req)) return json({ error: 'unauthorized' }, 401);
       let body: z.infer<typeof ActBody>;
       try {
         const parsed = ActBody.safeParse(await req.json());
-        if (!parsed.success) return json({ error: 'body must be {"kind": "series" or "movie", "id": <whole number>} or {"action": "download", "title": "...", "season": <optional>} or {"action": "grab_release", "title": "...", "guid": "...", "indexerId": <n>} or {"action": "plex_refresh", "section": "Movies" or "TV Shows"} or {"action": "replace", "title": "...", "fileId": <n>, "grabId": <n>}' }, 400);
+        if (!parsed.success) return json({ error: 'body must be {"kind": "series" or "movie", "id": <whole number>} or {"action": "download", "title": "...", "season": <optional>} or {"action": "grab_release", "title": "...", "guid": "...", "indexerId": <n>} or {"action": "plex_refresh", "section": "Movies" or "TV Shows"} or {"action": "seerr_sync"} or {"action": "replace", "title": "...", "fileId": <n>, "grabId": <n>}' }, 400);
         body = parsed.data;
       } catch {
         return json({ error: 'body is not JSON' }, 400);
@@ -162,6 +165,10 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
           if (!deps.actPlexRefresh) return json({ error: 'Plex refresh is not configured' }, 404);
           message = await deps.actPlexRefresh(body.section);
           log('media act done', { action: 'plex_refresh', section: body.section });
+        } else if ('action' in body && body.action === 'seerr_sync') {
+          if (!deps.actSeerrSync) return json({ error: 'seerr sync is not configured' }, 404);
+          message = await deps.actSeerrSync();
+          log('media act done', { action: 'seerr_sync' });
         } else if ('action' in body && body.action === 'replace') {
           if (!deps.actReplace) return json({ error: 'movie replacement is not configured' }, 404);
           message = await deps.actReplace(body.title, body.fileId, body.grabId, body.year);

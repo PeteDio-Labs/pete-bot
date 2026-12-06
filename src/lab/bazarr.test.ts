@@ -436,6 +436,52 @@ describe('refreshing Plex', () => {
   });
 });
 
+describe('seerr availability sync', () => {
+  const ASK = 'a'.repeat(40);
+  const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };
+  const proposalOf = (text: string) => (JSON.parse(text) as { data: { proposal: Record<string, unknown> } }).data.proposal;
+  const bodies: Array<Record<string, unknown>> = [];
+  const tracerr = (text: string, status = 200) => ({
+    baseUrl: 'http://t',
+    token: 'x',
+    fetch: (async (u: string, init: { body: string }) => {
+      bodies.push({ url: u, ...JSON.parse(init.body) });
+      return new Response(JSON.stringify(status === 200 ? { ok: true, result: { tool: 'request_seerr_sync', timing: { toolMs: 3 }, text } } : { ok: false, error: text }), { status });
+    }) as never,
+  });
+  const DRY = "Dry run: would start seerr's availability-sync. It is idle now.";
+  const LIVE = 'seerr accepted availability-sync. It has started the sync, not finished it.';
+
+  it('dry-runs first and offers a title-less card', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'seerr_sync' });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'seerr_sync', confirm: true });
+    expect(bodies.at(-1)).toEqual({ url: 'http://t/api/tool/request_seerr_sync', dry_run: true });
+  });
+  it('makes no card when the dry run refuses, tracerr is refused, or tracerr is missing', async () => {
+    const running = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('availability-sync is running. Nothing was changed.'));
+    expect((await callTool(running, { action: 'seerr_sync' })).ok).toBe(false);
+    const denied = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('forbidden', 403));
+    expect((await callTool(denied, { action: 'seerr_sync' })).ok).toBe(false);
+    expect((await callTool(proposeActionTool({ ...CFG, fetch: router() as never }), { action: 'seerr_sync' })).ok).toBe(false);
+  });
+  it('reports done only when seerr accepted the job, and sends no job name', async () => {
+    const { seerrSyncViaTracerr } = await import('./tools/tracerr.js');
+    expect(await seerrSyncViaTracerr(tracerr(LIVE))).toContain('accepted');
+    expect(bodies.at(-1)).toEqual({ url: 'http://t/api/tool/request_seerr_sync', dry_run: false });
+    await expect(seerrSyncViaTracerr(tracerr('availability-sync is running. Nothing was changed.'))).rejects.toThrow('did not start');
+  });
+  it('runs through the act endpoint, rejects extra keys, and a missing tool answers 404', async () => {
+    const act = vi.fn().mockResolvedValue('done');
+    const mk = (actSeerrSync?: () => Promise<string>) =>
+      createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actSeerrSync, actBazarr: undefined });
+    const req = (body: unknown = { action: 'seerr_sync' }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
+    expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
+    expect((await mk(act)(req({ action: 'seerr_sync', job: 'other' }))).status).toBe(400);
+    expect((await mk(undefined)(req())).status).toBe(404);
+  });
+});
+
 describe('grabbing a held release', () => {
   const ASK = 'a'.repeat(40);
   const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };
