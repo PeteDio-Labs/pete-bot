@@ -22,7 +22,7 @@ import express, { type Express, type Request, type Response, type NextFunction }
 import type { Server } from 'node:http';
 import type { Client } from 'discord.js';
 import { config } from '../config.js';
-import { logger } from '../utils/index.js';
+import { logger, requestIdMiddleware } from '../utils/index.js';
 import { createAlertHandler } from './routes/alert.js';
 import { createNotifyHandler } from './routes/notify.js';
 import { keepNotifyReport, reportsDm } from '../reports/index.js';
@@ -40,6 +40,9 @@ function reportsDmOn(): boolean {
 
 export function createApp(client: Client): Express {
   const app = express();
+
+  // Accept or make an X-Request-ID before anything logs.
+  app.use(requestIdMiddleware);
 
   app.use(
     express.json({
