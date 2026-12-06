@@ -75,6 +75,11 @@ jobs:
           bun run build:lab-binary
           test -x dist/lab-agent
           file dist/lab-agent | grep -qi 'x86-64\|x86_64'
+          # media-doctor (PET-976): the read-only diagnosis process. Built always; the play installs it only
+          # when kv/services/lab-agent-doctor is seeded.
+          bun run build:doctor-binary
+          test -x dist/media-doctor
+          file dist/media-doctor | grep -qi 'x86-64\|x86_64'
 
       # vault-action's caCertificate wants BASE64-encoded PEM and cannot read a file.
       - name: Encode Vault CA
@@ -252,6 +257,22 @@ jobs:
             kv/data/services/lab-agent ask_token | LAB_ASK ;
             kv/data/services/lab-agent vault_token | LAB_VAULT_TOKEN
 
+      # media-doctor's bearer (PET-976). A path of its own, because a present path missing a field fails the read.
+      - name: Vault — the media-doctor token, an absent path is allowed
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/lab-agent-doctor token | DOCTOR_TOKEN ;
+            kv/data/services/lab-agent-doctor tracerr_token | DOCTOR_TRACERR_TOKEN
+
       - name: Vault — the lab-agent Proxmox token, an absent path is allowed
         uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
         with:
@@ -428,6 +449,11 @@ jobs:
               "lab_agent_bazarr_key":       os.environ.get("LAB_BAZARR_KEY", ""),
               # .get for the same reason. Empty leaves llm-gateway uninstalled (PET-964). The binary path
               # goes with the token, because the play refuses one without the other.
+              # .get for the same reason. Empty leaves media-doctor uninstalled (PET-976). The binary path goes
+              # with the token, because the play refuses one without the other.
+              "media_doctor_token":         os.environ.get("DOCTOR_TOKEN", ""),
+              "media_doctor_tracerr_token": os.environ.get("DOCTOR_TRACERR_TOKEN", ""),
+              "media_doctor_binary_src":    "/src/dist/media-doctor" if os.environ.get("DOCTOR_TOKEN") else "",
               "llm_gateway_ask_token":      os.environ.get("LLM_GATEWAY_TOKEN", ""),
               "llm_gateway_binary_src":     "/llm/dist/petedio-llm" if os.environ.get("LLM_GATEWAY_TOKEN") else "",
               "ansible_ssh_private_key_file": "/key",
