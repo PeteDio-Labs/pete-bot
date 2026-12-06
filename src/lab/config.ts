@@ -64,6 +64,9 @@ const EnvSchema = z.object({
   // search_knowledge (PET-745). The tool is offered only when the token is set.
   LAB_SEARCH_URL: z.string().url().default('http://192.168.50.12:8526'),
   LAB_SEARCH_TOKEN: TOKEN.optional(),
+  // ask_doctor: the read-only media-doctor process on 127.0.0.1. Offered only when the token is set.
+  LAB_DOCTOR_URL: z.string().url().default('http://127.0.0.1:8241'),
+  LAB_DOCTOR_TOKEN: TOKEN.optional(),
   // request_codex_review and check_codex_review (the lab MCP only). Offered when the token is set;
   // it is pete-bot's CODEX_REVIEW_BEARER_TOKEN, which opens /v1/codex-review alone.
   LAB_CODEX_REVIEW_URL: z.string().url().default('http://127.0.0.1:3015/v1/codex-review'),
@@ -107,6 +110,8 @@ export interface LabConfig {
   plane: { baseUrl: string; workspace: string; identifiers: string[]; token: string } | null;
   /** null while no search token is set. */
   search: { baseUrl: string; token: string } | null;
+  /** null while no doctor token is set. */
+  doctor: { baseUrl: string; token: string } | null;
   /** null while no token is set: the MCP then offers no Codex review tools. */
   codexReview: { url: string; token: string } | null;
   /** The toolkits the media assistant offers (LAB_MEDIA_TOOLKITS). Every kit when unset. */
@@ -196,6 +201,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     plane: e.LAB_PLANE_TOKEN
       ? { baseUrl: e.LAB_PLANE_URL, workspace: e.LAB_PLANE_WORKSPACE, identifiers: e.LAB_PLANE_PROJECTS.split(','), token: e.LAB_PLANE_TOKEN }
       : null,
+    doctor: e.LAB_DOCTOR_TOKEN ? { baseUrl: e.LAB_DOCTOR_URL.replace(/\/$/, ''), token: e.LAB_DOCTOR_TOKEN } : null,
     search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN } : null,
     codexReview: e.LAB_CODEX_REVIEW_TOKEN ? { url: e.LAB_CODEX_REVIEW_URL, token: e.LAB_CODEX_REVIEW_TOKEN } : null,
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),

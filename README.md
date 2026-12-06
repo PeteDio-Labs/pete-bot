@@ -272,6 +272,20 @@ they expired. The Bazarr key (`LAB_BAZARR_KEY`) lives in lab-agent's env and nev
 pete-bot or the model. Without it there are no subtitle tools and `/v1/media/act` answers 404.
 Refreshing Plex is not offered yet: it needs a Plex token and its own proposal.
 
+## media-doctor: the read-only "why is this missing" check
+
+`src/doctor/` is its own process (`bun run build:doctor-binary`), bound to 127.0.0.1. It holds six tracerr reads and no write tool: `check_storage_pools`, `check_disk_space`, `check_vpn`, `check_indexers`, `list_queue_errors` and, when you name a title, `trace_request`. The code runs them together and returns them in that order, with tracerr's text for each with a count of what it read. A check that fails is `unreadable`, never a pass. A keyword match on tracerr's text flags a check, and no match never reads as healthy: the summary says to read each note. Reading nothing returns 502. No model picks a check or writes the verdict.
+
+`POST /v1/diagnose` takes `{ title?, season?, episode? }` and a bearer token. An empty `DOCTOR_TOKEN` stops startup. lab-agent offers one more tool, `ask_doctor`, when `LAB_DOCTOR_TOKEN` is set. It sits beside the existing tracerr reads and replaces none of them; removing the single reads from lab-agent is a separate decision. The `doctor` kit holds it, so `LAB_MEDIA_TOOLKITS` must name `doctor` (or be unset) to offer it. Any fix still goes through the existing Confirm card.
+
+| Variable | Process | Effect |
+|---|---|---|
+| `DOCTOR_TOKEN`, `DOCTOR_TRACERR_TOKEN` | doctor | Required. Bearer for callers, and the doctor's own tracerr read token. |
+| `DOCTOR_PORT`, `DOCTOR_TRACERR_URL` | doctor | Default 8241 and `http://192.168.50.237:8237`. |
+| `LAB_DOCTOR_URL`, `LAB_DOCTOR_TOKEN` | lab-agent | Default `http://127.0.0.1:8241`. The token turns `ask_doctor` on. |
+
+The systemd unit and the secrets for 237 are not part of this change.
+
 ## The nightly drift check (PET-671)
 
 `lab-agent` compares live Proxmox guests with the vault's `Hosts/hosts-inventory.md` and the
