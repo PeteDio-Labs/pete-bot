@@ -11,5 +11,6 @@ if (!token || !tracerrToken || !Number.isInteger(port) || port < 1 || port > 655
   process.exit(1);
 }
 const tools = doctorTools({ baseUrl: env.DOCTOR_TRACERR_URL ?? 'http://192.168.50.237:8237', token: tracerrToken });
-Bun.serve({ hostname: '127.0.0.1', port, fetch: createDoctorHandler({ token, tools }) });
+// idleTimeout is above tracerr's 40 s read limit, so a slow stack still gets its answer.
+Bun.serve({ hostname: '127.0.0.1', port, idleTimeout: 60, fetch: createDoctorHandler({ token, tools }) });
 console.log(JSON.stringify({ msg: 'media-doctor listening', port, checks: [...tools.keys()] }));

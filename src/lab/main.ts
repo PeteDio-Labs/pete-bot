@@ -73,8 +73,8 @@ const mediaTools = cfg.tracerr
       cfg.mediaToolkits,
     )
   : undefined;
-if (mediaTools && cfg.mediaToolkits.includes('doctor') && !cfg.doctor && cfg.mediaToolkits.length === 1) {
-  log('lab-agent refused to start', { error: 'LAB_MEDIA_TOOLKITS=doctor needs LAB_DOCTOR_TOKEN' });
+if (mediaTools && cfg.mediaToolkits.includes('doctor') && !cfg.doctor && process.env.LAB_MEDIA_TOOLKITS?.trim()) {
+  log('lab-agent refused to start', { error: 'LAB_MEDIA_TOOLKITS names doctor but LAB_DOCTOR_TOKEN is not set' });
   process.exit(1);
 }
 // A kit can be valid and still select nothing (search with no search token, subtitles with no Bazarr key).

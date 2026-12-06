@@ -52,7 +52,7 @@ export interface DoctorQuestion {
 // text itself and the summary calls it "looks wrong", not "is broken".
 const ATTENTION = /\b(suspended|degraded|faulted|offline|unhealthy|unavailable|critical|low|full|leaks?|leaking|down|backed off|backoff|disabled|failed|failing|errors?|stalled|stuck|blocked|not answering|missing|no file)\b/i;
 // Healthy phrasings that contain a failure word: "no leak", "0 failed", "not low", "down: 0".
-const HEALTHY = /\b(no|not|without|zero|0)\s+(leaks?|errors?|failed|failing|down|low|full|stuck|blocked|missing|backoff|problems?)\b|\b(down|failed|errors?|missing|stuck|blocked)\s*[:=]\s*0\b/gi;
+const HEALTHY = /\b(no|not|without|zero|0)\s+(leaks?|errors?|failed|failing|down|low|full|stuck|blocked|missing|backoff|problems?)\b|\b(down|failed|errors?|missing|stuck|blocked|disabled)\s*[:=]\s*(0|none)\b|\b(errors?\s*:\s*)?no known (data )?errors\b|\bno (critical|warnings?)\b|\b0\s*\/\s*\d+\s+\w+\s+(disabled|down|failed)\b/gi;
 
 /** True when the text has a failure word left after healthy phrasings are removed. */
 export function looksWrong(text: string): boolean {
@@ -63,7 +63,8 @@ export function looksWrong(text: string): boolean {
 function noteOf(data: unknown): { text: string; failed: boolean } {
   const body = data as { ok?: unknown; error?: unknown; result?: { text?: unknown } } | null;
   if (body?.ok === false) return { text: String(body.error ?? 'tracerr reported ok=false'), failed: true };
-  const text = typeof body?.result?.text === 'string' ? body.result.text : JSON.stringify(data ?? {});
+  // Only tracerr's own text field is scanned. A body without it is unreadable, not a JSON dump to match words in.
+  const text = typeof body?.result?.text === 'string' ? body.result.text : '';
   return { text, failed: false };
 }
 
@@ -87,8 +88,11 @@ export async function diagnose(tools: Map<DoctorCheck, LabTool>, q: DoctorQuesti
         const input = check === 'trace_request' ? { title, ...(q.season !== undefined ? { season: q.season } : {}), ...(q.episode !== undefined ? { episode: q.episode } : {}) } : {};
         const out = await tool.run(tool.input.parse(input));
         const { text, failed } = noteOf(out.data);
-        if (!text.trim() || text === '{}') return { check, status: 'unreadable', note: 'tracerr answered with no text' };
-        return { check, status: failed || looksWrong(text) ? 'attention' : 'ok', note: text.slice(0, 400) };
+        if (!text.trim()) return { check, status: 'unreadable', note: 'tracerr answered with no text' };
+        const wrong = failed || looksWrong(text);
+        // Show the window around the first failure word, so the note carries the reason even past 400 characters.
+        const at = wrong && !failed ? Math.max(0, text.search(ATTENTION) - 120) : 0;
+        return { check, status: wrong ? 'attention' : 'ok', note: text.slice(at, at + 400) };
       } catch (err) {
         return { check, status: 'unreadable', note: (err as Error).message.slice(0, 300) };
       }
@@ -97,7 +101,9 @@ export async function diagnose(tools: Map<DoctorCheck, LabTool>, q: DoctorQuesti
   const unreadable = findings.filter((f) => f.status === 'unreadable').length;
   const attention = findings.filter((f) => f.status === 'attention');
   const parts = [`Read ${findings.length - unreadable} of ${findings.length} checks.`];
-  parts.push(attention.length ? `Looks wrong: ${attention.map((f) => f.check).join(', ')}.` : 'Nothing looks wrong.');
+  const none = findings.length - unreadable === 0;
+  if (attention.length) parts.push(`Looks wrong: ${attention.map((f) => f.check).join(', ')}.`);
+  else parts.push(none ? 'Nothing was read, so nothing can be said.' : unreadable ? 'Nothing looks wrong among the checks read.' : 'Nothing looks wrong.');
   if (unreadable) parts.push(`Could not read: ${findings.filter((f) => f.status === 'unreadable').map((f) => f.check).join(', ')}.`);
   return { summary: parts.join(' '), examined: findings.length - unreadable, unreadable, attention: attention.length, findings };
 }

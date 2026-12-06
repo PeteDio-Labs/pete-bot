@@ -26,14 +26,15 @@ export function askDoctorTool(cfg: { baseUrl: string; token: string; fetch?: typ
       );
       if (res.status === 401) throw new LabToolError('media-doctor refused the lab-agent token (HTTP 401)');
       if (!res.ok) throw new LabToolError(`media-doctor answered HTTP ${res.status}`);
-      let body: { summary?: unknown; examined?: unknown };
+      let body: { summary?: unknown; examined?: unknown; unreadable?: unknown };
       try {
         body = (await res.json()) as typeof body;
       } catch {
         throw new LabToolError('media-doctor answered with a body that is not JSON');
       }
       if (typeof body.summary !== 'string' || typeof body.examined !== 'number') throw new LabToolError('media-doctor answered without a summary and a check count');
-      return { source: `media-doctor: ${body.summary}`, data: body };
+      if (body.examined === 0) throw new LabToolError(`media-doctor read none of its checks: ${body.summary}`);
+      return { source: `media-doctor read ${body.examined} checks, ${String(body.unreadable ?? '?')} unreadable: ${body.summary}`, data: body };
     },
   };
 }

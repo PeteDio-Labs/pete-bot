@@ -37,9 +37,12 @@ describe('media-doctor', () => {
     const d = await diagnose(tools());
     expect(d.findings.map((f) => f.check)).not.toContain('trace_request');
     expect(d.summary).toBe('Read 5 of 5 checks. Nothing looks wrong.');
+    expect(looksWrong('errors: No known data errors')).toBe(false);
     const dead = await diagnose(tools({ check_storage_pools: 'throw', check_disk_space: 'throw', check_vpn: 'throw', check_indexers: 'throw', list_queue_errors: 'throw' }));
     expect(dead.examined).toBe(0);
     expect(dead.summary).toContain('Read 0 of 5 checks.');
+    expect(dead.summary).toContain('Nothing was read');
+    expect(dead.summary).not.toContain('Nothing looks wrong');
   });
 
   it('refuses with no token, a wrong token and unknown fields', async () => {
@@ -53,6 +56,8 @@ describe('media-doctor', () => {
     const ok = await post(h, 'secret', { title: 'Survivor' });
     expect(ok.status).toBe(200);
     expect(((await ok.json()) as { examined: number }).examined).toBe(6);
+    const dead = createDoctorHandler({ token: 'secret', tools: tools({ check_storage_pools: 'throw', check_disk_space: 'throw', check_vpn: 'throw', check_indexers: 'throw', list_queue_errors: 'throw' }) });
+    expect((await post(dead, 'secret', {})).status).toBe(502);
   });
 });
 
@@ -85,5 +90,6 @@ describe('ask_doctor', () => {
     const bad = (r: Response) => askDoctorTool({ baseUrl: 'http://d', token: 't', fetch: (async () => r) as unknown as typeof fetch });
     await expect(bad(new Response('', { status: 401 })).run({})).rejects.toThrow('refused');
     await expect(bad(Response.json({ nope: 1 })).run({})).rejects.toThrow('without a summary');
+    await expect(bad(Response.json({ summary: 's', examined: 0 })).run({})).rejects.toThrow('read none');
   });
 });

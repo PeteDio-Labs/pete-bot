@@ -24,6 +24,8 @@ export function createDoctorHandler(opts: { token: string; tools: Map<DoctorChec
     if (!parsed.success) return Response.json({ error: 'bad request', detail: parsed.error.issues.map((i) => i.path.join('.')).join(',') }, { status: 400 });
     // Log lengths, never the title.
     console.log(JSON.stringify({ msg: 'doctor diagnose', titleLength: parsed.data.title?.length ?? 0 }));
-    return Response.json(await diagnose(opts.tools, parsed.data));
+    const d = await diagnose(opts.tools, parsed.data);
+    // Reading nothing is a failure, never a 200 that looks like a pass.
+    return Response.json(d, { status: d.examined === 0 ? 502 : 200 });
   };
 }
