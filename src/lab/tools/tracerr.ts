@@ -263,3 +263,46 @@ export async function refreshPlexViaTracerr(cfg: TracerrConfig, section: PlexSec
   if (lines.length === 0 || !lines.every((l) => want.test(l))) throw new LabToolError(`tracerr did not ${opts.dryRun ? 'plan' : 'start'} the Plex scan on every server: ${text.slice(0, 400)}`);
   return text.slice(0, 600);
 }
+
+/** What tracerr's dry run of `request_grab_release` names, carried into the confirmed call so a card cannot grab a release it did not show. */
+export interface GrabPreview {
+  text: string;
+  guid: string;
+  indexerId: number;
+  release: string;
+  seeders: number;
+}
+
+/**
+ * The dry run of `request_grab_release`: nothing changes. The reply names the one release held only by the seeder
+ * minimum and ends with a DETAILS line of JSON; a reply without it is refused, so no card is built without the ids it needs.
+ */
+export async function previewGrabViaTracerr(cfg: TracerrConfig, title: string): Promise<GrabPreview> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  const text = await tracerrWrite(cfg, 'request_grab_release', { title, dry_run: true }, 'grab');
+  if (!/^Dry run: would grab/i.test(text)) throw new LabToolError(`tracerr would not grab a release: ${text.slice(0, 300)}`);
+  const m = /\nDETAILS (\{.*\})\s*$/s.exec(text);
+  let d: { guid?: unknown; indexer_id?: unknown; release?: unknown; seeders?: unknown } = {};
+  try {
+    d = m ? JSON.parse(m[1]!) : {};
+  } catch {
+    // fall through to the refusal below
+  }
+  if (typeof d.guid !== 'string' || !d.guid || !Number.isInteger(d.indexer_id) || typeof d.release !== 'string' || !d.release || !Number.isInteger(d.seeders)) {
+    throw new LabToolError('tracerr answered the dry run without the release ids, so no card is offered');
+  }
+  return { text: text.slice(0, text.indexOf('\nDETAILS')).slice(0, 1200), guid: d.guid, indexerId: d.indexer_id as number, release: d.release, seeders: d.seeders as number };
+}
+
+/**
+ * The write lab-agent sends to tracerr after you tapped Confirm: `request_grab_release` grabs ONE release that Radarr
+ * rejected only for the seeder minimum. It overrides that rejection and nothing else. It names the guid and indexer the
+ * card showed; tracerr refuses when either changed, and only a reply that says Radarr accepted the grab counts as done.
+ */
+export async function grabReleaseViaTracerr(cfg: TracerrConfig, title: string, target: { guid: string; indexerId: number }): Promise<string> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  if (!target.guid || !Number.isInteger(target.indexerId)) throw new LabToolError('tracerr: a grab needs the guid and indexer from the dry run');
+  const text = await tracerrWrite(cfg, 'request_grab_release', { title, expect_guid: target.guid, expect_indexer_id: target.indexerId, dry_run: false }, 'grab');
+  if (!/^Radarr accepted: grabbed/.test(text)) throw new LabToolError(`tracerr did not grab the release: ${text.slice(0, 400)}`);
+  return text.slice(0, 600);
+}

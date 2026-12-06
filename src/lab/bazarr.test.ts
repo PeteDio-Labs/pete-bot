@@ -388,3 +388,52 @@ describe('refreshing Plex', () => {
     expect((await mk(undefined)(req())).status).toBe(404);
   });
 });
+
+describe('grabbing a held release', () => {
+  const ASK = 'a'.repeat(40);
+  const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };
+  const proposalOf = (text: string) => (JSON.parse(text) as { data: { proposal: Record<string, unknown> } }).data.proposal;
+  const bodies: Array<Record<string, unknown>> = [];
+  const tracerr = (text: string, status = 200) => ({
+    baseUrl: 'http://t',
+    token: 'x',
+    fetch: (async (u: string, init: { body: string }) => {
+      bodies.push({ url: u, ...JSON.parse(init.body) });
+      return new Response(JSON.stringify(status === 200 ? { ok: true, result: { tool: 'request_grab_release', timing: { toolMs: 3 }, text } } : { ok: false, error: text }), { status });
+    }) as never,
+  });
+  const details = { guid: 'g-1', indexer_id: 3, release: 'N.A.D.1080p', seeders: 2 };
+  const DRY = `Dry run: would grab "N.A.D.1080p" (2 seeders) for "Never After Dark", a release held only by the seeder minimum. 1 such release(s), 0 other release(s) are rejected for other reasons or not held.\nDETAILS ${JSON.stringify(details)}`;
+
+  it('dry-runs first and carries the guid and indexer on the card', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'grab_release', title: 'Never After Dark' });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'grab_release', title: 'Never After Dark', confirm: true, guid: 'g-1', indexerId: 3, release: 'N.A.D.1080p', seeders: 2 });
+    expect(bodies.at(-1)).toMatchObject({ url: 'http://t/api/tool/request_grab_release', title: 'Never After Dark', dry_run: true });
+  });
+  it('makes no card when tracerr refuses, omits the ids, or tracerr is missing', async () => {
+    const refuse = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Radarr found 3 release(s) for "Never After Dark" and none is held only by the seeder minimum, so nothing was changed.'));
+    expect((await callTool(refuse, { action: 'grab_release', title: 'Never After Dark' })).ok).toBe(false);
+    const noIds = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Dry run: would grab "Z" (2 seeders) for "Y", a release held only by the seeder minimum.'));
+    expect((await callTool(noIds, { action: 'grab_release', title: 'Never After Dark' })).ok).toBe(false);
+    expect((await callTool(proposeActionTool({ ...CFG, fetch: router() as never }), { action: 'grab_release', title: 'Never After Dark' })).ok).toBe(false);
+  });
+  it('sends the dry run\'s ids on the live call and reports only an accepted grab as done', async () => {
+    const { grabReleaseViaTracerr } = await import('./tools/tracerr.js');
+    const t = { guid: 'g-1', indexerId: 3 };
+    expect(await grabReleaseViaTracerr(tracerr('Radarr accepted: grabbed "Z" (2 seeders) for "Y", overriding the seeder minimum.'), 'Y', t)).toContain('grabbed');
+    expect(bodies.at(-1)).toMatchObject({ title: 'Y', expect_guid: 'g-1', expect_indexer_id: 3, dry_run: false });
+    await expect(grabReleaseViaTracerr(tracerr('The held release of "Y" changed since the dry run, so nothing was changed.'), 'Y', t)).rejects.toThrow('did not grab');
+    await expect(grabReleaseViaTracerr(tracerr('forbidden', 403), 'Y', t)).rejects.toThrow('write callers');
+  });
+  it('runs through the act endpoint with the ids, rejects a body without them, and a missing tool answers 404', async () => {
+    const act = vi.fn().mockResolvedValue('done');
+    const mk = (actGrabRelease?: (t: string, g: string, i: number) => Promise<string>) =>
+      createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actGrabRelease, actBazarr: undefined });
+    const req = (body: unknown = { action: 'grab_release', title: 'Y', guid: 'g-1', indexerId: 3 }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
+    expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
+    expect(act).toHaveBeenCalledWith('Y', 'g-1', 3);
+    expect((await mk(act)(req({ action: 'grab_release', title: 'Y' }))).status).toBe(400);
+    expect((await mk(undefined)(req())).status).toBe(404);
+  });
+});
