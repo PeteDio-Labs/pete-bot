@@ -99,6 +99,8 @@ export function parseProposals(raw: unknown): Proposal[] {
     } else if (p.action === 'replace' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && Number.isInteger(p.fileId) && Number.isInteger(p.grabId) && typeof p.release === 'string' && p.release) {
       // The title is the exact string the dry run resolved: never shortened, only display text is.
       out.push({ action: 'replace', title: p.title, fileId: p.fileId as number, grabId: p.grabId as number, file: typeof p.file === 'string' ? p.file : null, release: p.release, label, confirm: true });
+    } else if (p.action === 'grab_release' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && typeof p.guid === 'string' && p.guid && p.guid.length <= 500 && Number.isInteger(p.indexerId) && typeof p.release === 'string' && p.release && Number.isInteger(p.seeders)) {
+      out.push({ action: 'grab_release', title: p.title, guid: p.guid, indexerId: p.indexerId as number, release: p.release, seeders: p.seeders as number, label, confirm: true });
     } else if (p.action === 'plex_refresh' && (p.section === 'Movies' || p.section === 'TV Shows') && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200) {
       out.push({ action: 'plex_refresh', section: p.section, title: p.title.slice(0, 120), ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 300) } : {}), label, confirm: true });
     } else if (p.action === 'choose' && Array.isArray(p.options)) {
@@ -190,6 +192,35 @@ export async function actReplace(
       method: 'POST',
       headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ action: 'replace', title, fileId: target.fileId, grabId: target.grabId }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    });
+  } catch (err) {
+    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+  }
+  let body: { ok?: unknown; message?: unknown; error?: unknown };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+  }
+  if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
+  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+}
+
+/** Asks lab-agent to grab one held release after a Confirm tap. */
+export async function actGrabRelease(
+  title: string,
+  target: { guid: string; indexerId: number },
+  cfg: MediaClientConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ActOutcome> {
+  if (!cfg.token) return { kind: 'not-configured' };
+  let res: Response;
+  try {
+    res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'grab_release', title, guid: target.guid, indexerId: target.indexerId }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {

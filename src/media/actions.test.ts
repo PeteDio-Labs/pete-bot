@@ -326,3 +326,19 @@ describe('plex refresh proposals', () => {
     expect(out.map((x) => x.action)).toEqual(['plex_refresh']);
   });
 });
+
+describe('grab_release proposals', () => {
+  const p = { action: 'grab_release' as const, title: 'The Runner', guid: 'g-1', indexerId: 3, release: 'R.1080p', seeders: 2, label: 'l', confirm: true as const };
+  it('runs a confirmed grab with the card\'s guid and indexer and says a failure', async () => {
+    const media = { url: 'http://x', token: 't', timeoutMs: 1000 };
+    let got: unknown;
+    expect(await runProposal(p, { media, grabRelease: async (_t, target) => { got = target; return { kind: 'done', message: 'grabbed' }; } })).toEqual({ kind: 'text', ok: true, text: 'The Runner: grabbed' });
+    expect(got).toEqual({ guid: 'g-1', indexerId: 3 });
+    const bad = await runProposal(p, { media, grabRelease: async () => ({ kind: 'failed', reason: 'release changed' }) });
+    expect(bad.kind === 'text' && !bad.ok && bad.text).toContain('release changed');
+  });
+  it('keeps a valid proposal and drops one without a guid or indexer', () => {
+    const out = parseProposals([p, { ...p, guid: '' }, { ...p, indexerId: 'x' }]);
+    expect(out.map((x) => x.action)).toEqual(['grab_release']);
+  });
+});
