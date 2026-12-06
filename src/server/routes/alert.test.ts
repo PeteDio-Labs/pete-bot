@@ -649,3 +649,94 @@ describe('a held DOWN when Discord is unavailable', () => {
     expect(JSON.stringify(d.send.mock.calls[0])).toContain('down for 10m');
   });
 });
+
+describe('triage hint (PET-964)', () => {
+  const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function appWithTriager(client: never, triager: import('../triage.js').Triager | null) {
+    const express = (await import('express')).default;
+    const { createAlertHandler } = await import('./alert.js');
+    const app = express();
+    app.use(express.json());
+    app.post('/v1/alert', createAlertHandler(client, undefined, 20, triager));
+    return app;
+  }
+  const post = (app: Awaited<ReturnType<typeof appWithTriager>>, body: unknown) =>
+    request(app).post('/v1/alert').set('authorization', `Bearer ${TOKEN}`).send(body as object);
+  const act = async () => ({ act: true, why: 'port closed', step: 'restart the unit' });
+
+  it('sends the DM at once and edits the hint in after the model answers', async () => {
+    const d = fakeDiscord();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const app = await appWithTriager(d.client, async () => { await gate; return act(); });
+    await post(app, downPayload('vault')).expect(200);
+    expect(d.send).toHaveBeenCalledTimes(1);
+    expect(d.edit).not.toHaveBeenCalled();
+    release();
+    await nap(30);
+    expect(d.edit).toHaveBeenCalledTimes(1);
+    const embed = (d.edit.mock.calls[0]![0] as { embeds: { data: { description: string } }[] }).embeds[0]!;
+    expect(embed.data.description).toContain('Suggested by the local model');
+    expect(embed.data.description).toContain('restart the unit');
+  });
+
+  it('adds no hint when the model says no action, or fails', async () => {
+    const d = fakeDiscord();
+    const app = await appWithTriager(d.client, async () => ({ act: false, why: 'blip', step: '' }));
+    await post(app, downPayload('a')).expect(200);
+    reset();
+    const d2 = fakeDiscord();
+    const app2 = await appWithTriager(d2.client, async () => { throw new Error('model down'); });
+    await post(app2, downPayload('b')).expect(200);
+    await nap(30);
+    expect(d.edit).not.toHaveBeenCalled();
+    expect(d2.edit).not.toHaveBeenCalled();
+    expect(d2.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds no hint once the monitor has recovered', async () => {
+    const d = fakeDiscord();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const app = await appWithTriager(d.client, async () => { await gate; return act(); });
+    await post(app, downPayload('vault')).expect(200);
+    await post(app, upPayload('vault')).expect(200);
+    const editsBefore = d.edit.mock.calls.length;
+    release();
+    await nap(30);
+    expect(d.edit.mock.calls.length).toBe(editsBefore);
+  });
+
+  it('keeps every embed under the Discord limit when many monitors have hints', async () => {
+    const d = fakeDiscord();
+    const long = async () => ({ act: true, why: 'w'.repeat(190), step: 's'.repeat(190) });
+    const app = await appWithTriager(d.client, long);
+    for (let i = 0; i < 25; i++) await post(app, downPayload(`monitor-number-${i}`)).expect(200);
+    await nap(80);
+    const sizes = [...d.send.mock.calls, ...d.edit.mock.calls].map((c) => ((c as unknown[])[0] as { embeds: { data: { description?: string } }[] }).embeds[0]!.data.description?.length ?? 0);
+    expect(sizes.length).toBeGreaterThan(1);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(4000);
+  });
+
+  it('asks the model once for repeated DOWNs of one monitor while the first call runs', async () => {
+    const d = fakeDiscord();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const calls = vi.fn(async () => { await gate; return act(); });
+    const app = await appWithTriager(d.client, calls);
+    await post(app, downPayload('vault')).expect(200);
+    await post(app, downPayload('vault')).expect(200);
+    await post(app, downPayload('vault')).expect(200);
+    release();
+    await nap(30);
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not run a model when no triager is set', async () => {
+    const d = fakeDiscord();
+    const app = await appWithTriager(d.client, null);
+    await post(app, downPayload('vault')).expect(200);
+    await nap(20);
+    expect(d.edit).not.toHaveBeenCalled();
+  });
+});
