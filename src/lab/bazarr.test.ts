@@ -424,7 +424,8 @@ describe('refreshing Plex', () => {
     expect(act).toHaveBeenCalledWith('TV Shows');
     expect((await mk(act)(req({ action: 'plex_refresh', section: 'Music' }))).status).toBe(400);
     expect((await mk(undefined)(req())).status).toBe(404);
-  });});
+  });
+});
 
 describe('grabbing a held release', () => {
   const ASK = 'a'.repeat(40);
