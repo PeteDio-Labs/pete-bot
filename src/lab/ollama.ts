@@ -80,6 +80,8 @@ export function ollamaCaller(baseUrl: string, numCtx: number, fetchImpl: typeof 
       model: body.model,
       stream: false,
       think: false,
+      // A plan call asks for JSON output, so the reply parses. The gateway accepts only the word json.
+      ...(body.format === 'json' ? { format: 'json' as const } : {}),
       messages: toOllamaMessages(body.system, body.messages as AnthropicMessage[]),
       ...(tools.length
         ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) }
@@ -93,7 +95,7 @@ export function ollamaCaller(baseUrl: string, numCtx: number, fetchImpl: typeof 
       try {
         data = await gatewayChat(
           gateway,
-          { caller: 'lab-agent', messages: payload.messages, tools: payload.tools, numCtx, maxTokens: body.max_tokens as number },
+          { caller: 'lab-agent', messages: payload.messages, tools: payload.tools, ...(payload.format ? { format: payload.format } : {}), numCtx, maxTokens: body.max_tokens as number },
           GATEWAY_TIMEOUT_MS,
           signal,
           fetchImpl,
