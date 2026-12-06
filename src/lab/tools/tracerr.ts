@@ -20,6 +20,7 @@
  */
 import { z } from 'zod';
 import { fetchWithTimeout, LabToolError, type LabTool } from './types.js';
+import { outboundRequestIdHeaders } from '../../utils/requestId.js';
 
 export interface TracerrConfig {
   /** Such as http://192.168.50.237:8237 (237 reaches itself through the `lo` allowlist rule). */
@@ -103,7 +104,7 @@ export function tracerrTools(cfg: TracerrConfig): LabTool[] {
         url,
         {
           method: 'POST',
-          headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+          headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
           body: JSON.stringify(args),
           redirect: 'error',
         },
@@ -149,7 +150,7 @@ async function tracerrWrite(cfg: TracerrConfig, tool: string, payload: Record<st
   const res = await fetchWithTimeout(
     cfg.fetch ?? fetch,
     `${cfg.baseUrl.replace(/\/$/, '')}/api/tool/${tool}`,
-    { method: 'POST', headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' }, body: JSON.stringify(payload), redirect: 'error' },
+    { method: 'POST', headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() }, body: JSON.stringify(payload), redirect: 'error' },
     cfg.timeoutMs ?? 40_000,
     'tracerr',
   );

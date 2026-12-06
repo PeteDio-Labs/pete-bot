@@ -7,6 +7,7 @@
  * Plex credentials; pete-bot sends a question and its history and nothing else.
  */
 import type { Proposal } from '../lab/tools/propose.js';
+import { outboundRequestIdHeaders } from '../utils/requestId.js';
 
 export interface MediaTurn {
   role: 'user' | 'assistant';
@@ -43,7 +44,7 @@ export async function askMedia(
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/ask`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ question, history }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
@@ -128,7 +129,7 @@ export async function actMedia(
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ kind, id }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
@@ -158,7 +159,7 @@ export async function actDownload(
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ action: 'download', title, ...(season !== undefined ? { season } : {}), ...(kind ? { kind } : {}) }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
@@ -187,7 +188,7 @@ export async function actReplace(
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ action: 'replace', title, fileId: target.fileId, grabId: target.grabId }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
@@ -211,7 +212,7 @@ export async function actPlexRefresh(section: 'Movies' | 'TV Shows', cfg: MediaC
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ action: 'plex_refresh', section }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
