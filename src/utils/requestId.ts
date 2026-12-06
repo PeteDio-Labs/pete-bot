@@ -37,6 +37,15 @@ export function requestIdHeaders(): Record<string, string> {
   return id ? { 'X-Request-ID': id } : {};
 }
 
+/**
+ * Headers for an outgoing call from code with no request in scope (a Discord command, a timer).
+ * It forwards the scoped ID when there is one and makes a new one otherwise, so the callee
+ * still has an ID to log.
+ */
+export function outboundRequestIdHeaders(): Record<string, string> {
+  return { 'X-Request-ID': currentRequestId() ?? newRequestId() };
+}
+
 /** Express middleware: accept or make an ID, echo it on the response, and scope it. */
 export function requestIdMiddleware(req: Request, res: Response, next: NextFunction): void {
   const id = acceptRequestId(req.header(REQUEST_ID_HEADER));

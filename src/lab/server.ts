@@ -26,6 +26,7 @@ import type { DriftOutcome } from './drift.js';
 import { LabToolError, type LabTool } from './tools/index.js';
 import type { LabMetrics } from './metrics.js';
 import type { StagingState } from './stagingClock.js';
+import { acceptRequestId, withRequestId } from '../utils/requestId.js';
 
 export type Check = () => Promise<string>;
 
@@ -107,7 +108,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
     return Boolean(bearer) && timingSafeEqual(digest(bearer), want);
   };
 
-  return async (req) => {
+  const handle = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
 
     if (url.pathname === '/v1/drift/run' && deps.runDrift) {
@@ -220,4 +221,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
 
     return json({ error: 'not found' }, 404);
   };
+
+  // Keep an inbound X-Request-ID, or make one, so every log line for this request carries it.
+  return (req) => withRequestId(acceptRequestId(req.headers.get('x-request-id')), () => handle(req));
 }

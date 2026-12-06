@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
+import { withRequestId } from '../utils/requestId.js';
 import { GatewayUnreachable, gatewayChat, gatewayFromEnv } from './llmGateway.js';
 
 const S = { url: 'http://127.0.0.1:3100', token: 't'.repeat(40) };
@@ -22,6 +23,19 @@ describe('gatewayChat', () => {
     expect((init.headers as Record<string, string>).authorization).toBe(`Bearer ${S.token}`);
     expect(JSON.parse(String(init.body)).requestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(r).toEqual({ message: { content: 'hi', tool_calls: [{ function: { name: 'a', arguments: {} } }] }, done_reason: 'stop', prompt_eval_count: 7, eval_count: 3 });
+  });
+  it('forwards the scoped request id as the header and as the audit requestId', async () => {
+    const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [], doneReason: 'stop', tokensIn: 1, tokensOut: 1 }));
+    await withRequestId('scoped-req-1', () => gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch));
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)['X-Request-ID']).toBe('scoped-req-1');
+    expect(JSON.parse(String(init.body)).requestId).toBe('scoped-req-1');
+  });
+  it('makes a header id when no request is in scope', async () => {
+    const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [], doneReason: 'stop', tokensIn: 1, tokensOut: 1 }));
+    await gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch);
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)['X-Request-ID']).toMatch(/^[0-9a-f]{16}$/);
   });
   it('raises GatewayUnreachable when the connection fails', async () => {
     const f = (async () => { throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' }); }) as unknown as typeof fetch;
