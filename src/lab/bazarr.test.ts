@@ -339,3 +339,52 @@ describe('replacing a wrong movie', () => {
     expect((await mk(undefined)(req())).status).toBe(404);
   });
 });
+
+describe('refreshing Plex', () => {
+  const ASK = 'a'.repeat(40);
+  const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };
+  const proposalOf = (text: string) => (JSON.parse(text) as { data: { proposal: Record<string, unknown> } }).data.proposal;
+  const bodies: Array<Record<string, unknown>> = [];
+  const tracerr = (text: string, status = 200) => ({
+    baseUrl: 'http://t',
+    token: 'x',
+    fetch: (async (u: string, init: { body: string }) => {
+      bodies.push({ url: u, ...JSON.parse(init.body) });
+      return new Response(JSON.stringify(status === 200 ? { ok: true, result: { tool: 'request_plex_refresh', timing: { toolMs: 3 }, text } } : { ok: false, error: text }), { status });
+    }) as never,
+  });
+  const DRY = '[plex-gpu (236)] Dry run: would start a Plex scan of section "Movies" (1).\n[plex-remote (244)] Dry run: would start a Plex scan of section "Movies" (1).';
+  const LIVE = '[plex-gpu (236)] Plex accepted a scan of section "Movies" (1). It has started the scan, not finished it.\n[plex-remote (244)] Plex accepted a scan of section "Movies" (1). It has started the scan, not finished it.';
+
+  it('dry-runs first and offers a card for the title\'s section', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'plex_refresh', title: 'Never After Dark' });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'plex_refresh', section: 'Movies', title: 'Never After Dark', confirm: true });
+    expect(bodies.at(-1)).toMatchObject({ url: 'http://t/api/tool/request_plex_refresh', section: 'Movies', dry_run: true });
+  });
+  it('makes no card when one server will not scan, tracerr is refused, or tracerr is missing', async () => {
+    const half = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(`${DRY.split('\n')[0]}\n[plex-remote (244)] Failed, nothing was changed: down`));
+    expect((await callTool(half, { action: 'plex_refresh', title: 'Never After Dark' })).ok).toBe(false);
+    const denied = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('forbidden', 403));
+    expect((await callTool(denied, { action: 'plex_refresh', title: 'Never After Dark' })).ok).toBe(false);
+    expect((await callTool(proposeActionTool({ ...CFG, fetch: router() as never }), { action: 'plex_refresh', title: 'Never After Dark' })).ok).toBe(false);
+  });
+  it('reports done only when every server accepted the scan, and sends no title', async () => {
+    const { refreshPlexViaTracerr } = await import('./tools/tracerr.js');
+    expect(await refreshPlexViaTracerr(tracerr(LIVE), 'Movies')).toContain('accepted');
+    expect(bodies.at(-1)).toEqual({ url: 'http://t/api/tool/request_plex_refresh', section: 'Movies', dry_run: false });
+    await expect(refreshPlexViaTracerr(tracerr(`${LIVE.split('\n')[0]}\n[plex-remote (244)] Failed, nothing was changed: down`), 'Movies')).rejects.toThrow('every server');
+    await expect(refreshPlexViaTracerr(tracerr(''), 'Movies')).rejects.toThrow();
+    await expect(refreshPlexViaTracerr(tracerr(LIVE), 'Music' as never)).rejects.toThrow('Movies or TV Shows');
+  });
+  it('runs through the act endpoint, rejects a bad section, and a missing tool answers 404', async () => {
+    const act = vi.fn().mockResolvedValue('done');
+    const mk = (actPlexRefresh?: (s: 'Movies' | 'TV Shows') => Promise<string>) =>
+      createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actPlexRefresh, actBazarr: undefined });
+    const req = (body: unknown = { action: 'plex_refresh', section: 'TV Shows' }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
+    expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
+    expect(act).toHaveBeenCalledWith('TV Shows');
+    expect((await mk(act)(req({ action: 'plex_refresh', section: 'Music' }))).status).toBe(400);
+    expect((await mk(undefined)(req())).status).toBe(404);
+  });
+});

@@ -244,3 +244,22 @@ export async function replaceMovieViaTracerr(cfg: TracerrConfig, title: string, 
   if (!/^Radarr accepted: deleted/.test(text)) throw new LabToolError(`tracerr did not replace the movie: ${text.slice(0, 400)}`);
   return text.slice(0, 600);
 }
+
+/** The Plex library sections a confirmed refresh may scan. */
+export const PLEX_SECTIONS = ['Movies', 'TV Shows'] as const;
+export type PlexSection = (typeof PLEX_SECTIONS)[number];
+
+/**
+ * The write lab-agent sends to tracerr after you tapped Confirm: `request_plex_refresh` starts a scan of ONE library
+ * section on both Plex servers. It deletes nothing. With `dryRun` it changes nothing and returns what it would scan.
+ * ⚠ EVERY SERVER MUST ANSWER. tracerr prints one line per Plex server, and a scan that one server refused is a failure
+ * here, so the card never says "refreshed" over a half-done scan.
+ */
+export async function refreshPlexViaTracerr(cfg: TracerrConfig, section: PlexSection, opts: { dryRun?: boolean } = {}): Promise<string> {
+  if (!PLEX_SECTIONS.includes(section)) throw new LabToolError('tracerr: the Plex section must be Movies or TV Shows');
+  const text = await tracerrWrite(cfg, 'request_plex_refresh', { section, dry_run: opts.dryRun === true }, 'refresh Plex');
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const want = opts.dryRun ? /Dry run: would start a Plex scan/ : /Plex accepted a scan/;
+  if (lines.length === 0 || !lines.every((l) => want.test(l))) throw new LabToolError(`tracerr did not ${opts.dryRun ? 'plan' : 'start'} the Plex scan on every server: ${text.slice(0, 400)}`);
+  return text.slice(0, 600);
+}

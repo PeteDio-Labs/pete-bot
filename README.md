@@ -262,6 +262,7 @@ proposal, and lab-agent hands the proposals to pete-bot with the answer. Three a
 |---|---|---|
 | `subtitles` for one title that resolved to one Bazarr item | `POST /v1/media/act` on lab-agent: Bazarr `PATCH /api/series` or `/api/movies` with `action=search-missing` | yes |
 | `replace` for one movie that downloaded as the wrong film | `POST /v1/media/act` on lab-agent: tracerr `request_replace_movie`, which deletes the movie's one file, blocklists the grabbed release and searches again. The card quotes the dry run, which names the file and the release | yes |
+| `plex_refresh` for one title that Radarr or Sonarr has and Plex does not show | `POST /v1/media/act` on lab-agent: tracerr `request_plex_refresh`, which scans the title's whole library section (`Movies` or `TV Shows`) on both Plex servers. It deletes nothing, and a scan that one server refuses counts as failed. The card quotes the dry run | yes |
 | `update_check` for one target | the `/update check` workflow run, followed in the DM | no, it reads and changes nothing |
 | `update_apply` for one target | the `/update apply` workflow run, with force off | yes |
 

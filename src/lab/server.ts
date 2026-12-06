@@ -47,6 +47,8 @@ export interface LabServerDeps {
   actDownload?: (title: string, season?: number, kind?: 'series' | 'movie') => Promise<string>;
   /** The confirmed movie replacement: tracerr's request_replace_movie. Absent, a replace act answers 404. */
   actReplace?: (title: string, fileId: number, grabId: number) => Promise<string>;
+  /** The confirmed Plex library scan: tracerr's request_plex_refresh. Absent, a plex_refresh act answers 404. */
+  actPlexRefresh?: (section: 'Movies' | 'TV Shows') => Promise<string>;
   /** One drift run, single-flight (PET-671). Absent, POST /v1/drift/run answers 404. */
   runDrift?: () => Promise<DriftOutcome>;
   /** The staging clock's last state. Absent, GET /v1/staging answers 404. */
@@ -67,6 +69,7 @@ const MediaBody = z
   .strict();
 const ActBody = z.union([
   z.object({ kind: z.enum(['series', 'movie']), id: z.number().int().min(0).max(10_000_000) }).strict(),
+  z.object({ action: z.literal('plex_refresh'), section: z.enum(['Movies', 'TV Shows']) }).strict(),
   z.object({ action: z.literal('replace'), title: z.string().trim().min(1).max(200), fileId: z.number().int().min(0), grabId: z.number().int().min(0) }).strict(),
   z.object({ action: z.literal('download'), title: z.string().trim().min(1).max(200), season: z.number().int().min(0).max(100).optional(), kind: z.enum(['series', 'movie']).optional() }).strict(),
 ]);
@@ -134,20 +137,24 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
       return new Response(await deps.metrics.register.metrics(), { headers: { 'content-type': deps.metrics.register.contentType } });
     }
 
-    if (url.pathname === '/v1/media/act' && (deps.actBazarr || deps.actDownload || deps.actReplace)) {
+    if (url.pathname === '/v1/media/act' && (deps.actBazarr || deps.actDownload || deps.actReplace || deps.actPlexRefresh)) {
       if (req.method !== 'POST') return json({ error: 'use POST' }, 405);
       if (!authorized(req)) return json({ error: 'unauthorized' }, 401);
       let body: z.infer<typeof ActBody>;
       try {
         const parsed = ActBody.safeParse(await req.json());
-        if (!parsed.success) return json({ error: 'body must be {"kind": "series" or "movie", "id": <whole number>} or {"action": "download", "title": "...", "season": <optional>} or {"action": "replace", "title": "...", "fileId": <n>, "grabId": <n>}' }, 400);
+        if (!parsed.success) return json({ error: 'body must be {"kind": "series" or "movie", "id": <whole number>} or {"action": "download", "title": "...", "season": <optional>} or {"action": "plex_refresh", "section": "Movies" or "TV Shows"} or {"action": "replace", "title": "...", "fileId": <n>, "grabId": <n>}' }, 400);
         body = parsed.data;
       } catch {
         return json({ error: 'body is not JSON' }, 400);
       }
       try {
         let message: string;
-        if ('action' in body && body.action === 'replace') {
+        if ('action' in body && body.action === 'plex_refresh') {
+          if (!deps.actPlexRefresh) return json({ error: 'Plex refresh is not configured' }, 404);
+          message = await deps.actPlexRefresh(body.section);
+          log('media act done', { action: 'plex_refresh', section: body.section });
+        } else if ('action' in body && body.action === 'replace') {
           if (!deps.actReplace) return json({ error: 'movie replacement is not configured' }, 404);
           message = await deps.actReplace(body.title, body.fileId, body.grabId);
           log('media act done', { action: 'replace', titleLength: body.title.length });
