@@ -93,7 +93,7 @@ export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: stri
     if (!path) return;
     const dir = dirname(path);
     if (!madeDirs.has(dir)) {
-      mkdirSync(dir, { recursive: true });
+      mkdirSync(dir, { recursive: true, mode: 0o750 });
       madeDirs.add(dir);
     }
     let size = 0;
@@ -109,7 +109,7 @@ export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: stri
         logger.warn(`[alertLog] cannot rotate ${path}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: 'utf8', mode: 0o600 });
+    appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: 'utf8', mode: 0o640 });
   } catch (err) {
     logger.warn(`[alertLog] cannot record ${id}: ${err instanceof Error ? err.message : String(err)}`);
   }

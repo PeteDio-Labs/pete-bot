@@ -101,6 +101,16 @@ describe('get_alert reads', () => {
   });
 });
 
+describe('file mode', () => {
+  it('creates the log group-readable so lab-agent can read it', async () => {
+    const { statSync } = await import('node:fs');
+    const path = tmpLog();
+    config.alerts.logPath = path;
+    recordAlert('down', 'AL-00000', ['a'], '');
+    expect(statSync(path).mode & 0o777).toBe(0o640 & ~process.umask());
+  });
+});
+
 describe('guarantees', () => {
   it('lists to MCP clients: the input has a JSON schema', () => {
     expect(inputJsonSchema(alertTool('/x').input)).toMatchObject({ type: 'object', required: ['id'] });
