@@ -109,3 +109,13 @@ describe('gatewayTriager', () => {
     expect(called).toBe(false);
   });
 });
+
+describe('gatewayTriager timeout', () => {
+  test('does not ask Ollama direct when the gateway accepted the call but answered late', async () => {
+    const f = (async () => { throw new DOMException('timed out', 'TimeoutError'); }) as unknown as typeof fetch;
+    let called = false;
+    const direct = async () => { called = true; return null; };
+    await expect(gatewayTriager({ url: 'http://127.0.0.1:3100', token: 'g'.repeat(40) }, { url: 'http://o', model: 'm', timeoutMs: 50 }, direct, f)({ monitor: 'm', detail: 'd' })).rejects.toThrow('no answer');
+    expect(called).toBe(false);
+  });
+});

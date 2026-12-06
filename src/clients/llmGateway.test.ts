@@ -35,4 +35,11 @@ describe('gatewayChat', () => {
     expect(String(err.message)).toContain('401');
     expect(String(err.message)).not.toContain(S.token);
   });
+  it('treats a response timeout as an ordinary failure, so the caller does not run the call twice', async () => {
+    const f = (async () => { throw new DOMException('timed out', 'TimeoutError'); }) as unknown as typeof fetch;
+    const err = await gatewayChat(S, { caller: 'c', messages: [] }, 50, undefined, f).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(GatewayUnreachable);
+    expect(String(err.message)).toContain('no answer');
+  });
 });

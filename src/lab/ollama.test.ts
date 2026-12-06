@@ -76,6 +76,11 @@ describe('ollamaCaller', () => {
       expect(res.content).toEqual([{ type: 'text', text: 'direct' }]);
       expect(f.mock.calls.length).toBe(2);
     });
+    it('does not go direct when the gateway timed out, because the call may still be running there', async () => {
+      const f = mock(async () => { throw new DOMException('timed out', 'TimeoutError'); });
+      await expect(ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body)).rejects.toBeInstanceOf(ModelError);
+      expect(f.mock.calls.length).toBe(1);
+    });
     it('does not retry direct when the gateway answered with an error, so no call runs off the record', async () => {
       const f = mock(async () => reply({ error: 'budget' }, 502));
       await expect(ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body)).rejects.toBeInstanceOf(ModelError);

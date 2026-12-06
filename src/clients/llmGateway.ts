@@ -55,6 +55,9 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
     });
   } catch (err) {
     if (signal?.aborted) throw err;
+    // A timeout is not proof the call never ran: the gateway may have queued it and still be working, so a
+    // direct retry would run it twice with one call off the record. Only a refused or failed connection falls back.
+    if ((err as Error).name === 'TimeoutError' || (err as Error).name === 'AbortError') throw new Error(`llm gateway gave no answer in ${timeoutMs} ms`);
     throw new GatewayUnreachable(`llm gateway unreachable: ${(err as Error).message}`);
   }
   const text = await res.text();
