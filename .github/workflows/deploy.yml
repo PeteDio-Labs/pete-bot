@@ -270,7 +270,8 @@ jobs:
           exportToken: false
           ignoreNotFound: true
           secrets: |
-            kv/data/services/lab-agent-doctor token | DOCTOR_TOKEN
+            kv/data/services/lab-agent-doctor token | DOCTOR_TOKEN ;
+            kv/data/services/lab-agent-doctor tracerr_token | DOCTOR_TRACERR_TOKEN
 
       - name: Vault — the lab-agent Proxmox token, an absent path is allowed
         uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
@@ -451,6 +452,7 @@ jobs:
               # .get for the same reason. Empty leaves media-doctor uninstalled (PET-976). The binary path goes
               # with the token, because the play refuses one without the other.
               "media_doctor_token":         os.environ.get("DOCTOR_TOKEN", ""),
+              "media_doctor_tracerr_token": os.environ.get("DOCTOR_TRACERR_TOKEN", ""),
               "media_doctor_binary_src":    "/src/dist/media-doctor" if os.environ.get("DOCTOR_TOKEN") else "",
               "llm_gateway_ask_token":      os.environ.get("LLM_GATEWAY_TOKEN", ""),
               "llm_gateway_binary_src":     "/llm/dist/petedio-llm" if os.environ.get("LLM_GATEWAY_TOKEN") else "",
