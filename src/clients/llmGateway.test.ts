@@ -1,0 +1,38 @@
+import { describe, expect, it, mock } from 'bun:test';
+import { GatewayUnreachable, gatewayChat, gatewayFromEnv } from './llmGateway.js';
+
+const S = { url: 'http://127.0.0.1:3100', token: 't'.repeat(40) };
+const reply = (b: unknown, status = 200) => new Response(typeof b === 'string' ? b : JSON.stringify(b), { status });
+
+describe('gatewayFromEnv', () => {
+  it('is off unless both the URL and the token are set', () => {
+    expect(gatewayFromEnv(undefined, undefined)).toBeNull();
+    expect(gatewayFromEnv('http://x:3100', '')).toBeNull();
+    expect(gatewayFromEnv('nope', 'tok')).toBeNull();
+    expect(gatewayFromEnv('http://x:3100/', ' tok ')).toEqual({ url: 'http://x:3100', token: 'tok' });
+  });
+});
+
+describe('gatewayChat', () => {
+  it('posts to /v1/chat with the bearer and a request id, and maps the reply to Ollama shape', async () => {
+    const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [{ function: { name: 'a', arguments: {} } }], doneReason: 'stop', tokensIn: 7, tokensOut: 3 }));
+    const r = await gatewayChat(S, { caller: 'lab-agent', messages: [{ role: 'user', content: 'q' }] }, 1000, undefined, f as unknown as typeof fetch);
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:3100/v1/chat');
+    expect((init.headers as Record<string, string>).authorization).toBe(`Bearer ${S.token}`);
+    expect(JSON.parse(String(init.body)).requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(r).toEqual({ message: { content: 'hi', tool_calls: [{ function: { name: 'a', arguments: {} } }] }, done_reason: 'stop', prompt_eval_count: 7, eval_count: 3 });
+  });
+  it('raises GatewayUnreachable when the connection fails', async () => {
+    const f = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
+    await expect(gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f)).rejects.toBeInstanceOf(GatewayUnreachable);
+  });
+  it('raises a plain error, not GatewayUnreachable, when the gateway answers with an error', async () => {
+    const f = (async () => reply({ error: 'unauthorized' }, 401)) as unknown as typeof fetch;
+    const err = await gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(GatewayUnreachable);
+    expect(String(err.message)).toContain('401');
+    expect(String(err.message)).not.toContain(S.token);
+  });
+});

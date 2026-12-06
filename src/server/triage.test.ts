@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { clampTimeout, limited, ollamaTriager, parseTriage, plain, triageNote, triagerFromEnv } from './triage.js';
+import { gatewayTriager, clampTimeout, limited, ollamaTriager, parseTriage, plain, triageNote, triagerFromEnv } from './triage.js';
 
 const reply = (content: string) => (async () => new Response(JSON.stringify({ message: { content } }))) as unknown as typeof fetch;
 
@@ -81,5 +81,31 @@ describe('limits', () => {
     expect(await t({ monitor: 'b', detail: '' })).toBeNull();
     release();
     expect((await first)?.step).toBe('b');
+  });
+});
+
+describe('gatewayTriager', () => {
+  const G = { url: 'http://127.0.0.1:3100', token: 'g'.repeat(40) };
+  const S = { url: 'http://o:11434', model: 'qwen3:8b', timeoutMs: 1000 };
+  const good = '{"act":true,"why":"disk full","step":"free space"}';
+  test('asks the gateway as kuma-triage at priority 0 with JSON format', async () => {
+    const f = (async (_u: string, init: RequestInit) => {
+      const b = JSON.parse(String(init.body));
+      expect(b).toMatchObject({ caller: 'kuma-triage', priority: 0, format: 'json' });
+      return new Response(JSON.stringify({ ok: true, text: good, toolCalls: [], tokensIn: 1, tokensOut: 1 }));
+    }) as unknown as typeof fetch;
+    expect(await gatewayTriager(G, S, null, f)({ monitor: 'm', detail: 'd' })).toEqual({ act: true, why: 'disk full', step: 'free space' });
+  });
+  test('falls back to the direct triager when the gateway is unreachable', async () => {
+    const f = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
+    const direct = async () => ({ act: false, why: 'blip', step: '' });
+    expect(await gatewayTriager(G, S, direct, f)({ monitor: 'm', detail: 'd' })).toEqual({ act: false, why: 'blip', step: '' });
+  });
+  test('does not fall back when the gateway answers with an error', async () => {
+    const f = (async () => new Response('{"error":"x"}', { status: 502 })) as unknown as typeof fetch;
+    let called = false;
+    const direct = async () => { called = true; return null; };
+    await expect(gatewayTriager(G, S, direct, f)({ monitor: 'm', detail: 'd' })).rejects.toThrow('502');
+    expect(called).toBe(false);
   });
 });
