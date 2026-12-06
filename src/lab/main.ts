@@ -141,7 +141,8 @@ const checks: Record<string, Check> = {
   },
 };
 
-const callModel = ollamaCaller(cfg.ollama.url, cfg.ollama.numCtx);
+const callModel = ollamaCaller(cfg.ollama.url, cfg.ollama.numCtx, fetch, cfg.llmGateway);
+console.log(cfg.llmGateway ? `lab-agent: model calls go through the llm gateway at ${cfg.llmGateway.url}` : 'lab-agent: model calls go to Ollama direct');
 
 // The nightly drift check (PET-671). Its own HostIndex over the same clone, so a run reads
 // the vault at the commit the fetch just brought in.
