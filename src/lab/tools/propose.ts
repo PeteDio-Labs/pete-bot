@@ -13,7 +13,7 @@
  */
 import { z } from 'zod';
 import { listItems, matchTitle, type Item, type BazarrConfig, type BazarrKind } from './bazarr.js';
-import { replaceMovieViaTracerr, searchMissingViaTracerr, type TracerrConfig } from './tracerr.js';
+import { previewReplaceViaTracerr, searchMissingViaTracerr, type TracerrConfig } from './tracerr.js';
 import { LabToolError, type LabTool } from './types.js';
 
 /** Mirrors UPDATE_TARGETS in src/clients/githubActions.ts. A test keeps the two equal. */
@@ -23,7 +23,7 @@ export const PROPOSE_TOOL = 'request_action';
 export type Proposal =
   | { action: 'subtitles'; kind: BazarrKind; id: number; title: string; label: string; confirm: true }
   | { action: 'download'; kind: BazarrKind; title: string; season?: number; preview?: string; label: string; confirm: true }
-  | { action: 'replace'; title: string; preview: string; label: string; confirm: true }
+  | { action: 'replace'; title: string; fileId: number; grabId: number; file: string | null; release: string; label: string; confirm: true }
   | { action: 'choose'; label: string; options: Array<{ label: string; reply: string }>; confirm: false }
   | { action: 'update_check'; target: (typeof PROPOSE_TARGETS)[number]; label: string; confirm: false }
   | { action: 'update_apply'; target: (typeof PROPOSE_TARGETS)[number]; label: string; confirm: true };
@@ -98,8 +98,8 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
         if (action === 'replace') {
           if (!tracerr) throw new LabToolError('request_action: tracerr is not configured on this host, so a movie cannot be replaced');
           // The dry run names the file and the release, so the card says what Confirm will delete. A refusal throws here, before any card.
-          const preview = await replaceMovieViaTracerr(tracerr, m.title, { dryRun: true });
-          const proposal: Proposal = { action: 'replace', title: m.title, preview: preview.slice(0, 400), label: `Replace the file of ${m.title} (Radarr)`, confirm: true };
+          const p = await previewReplaceViaTracerr(tracerr, m.title);
+          const proposal: Proposal = { action: 'replace', title: m.title, fileId: p.fileId, grabId: p.grabId, file: p.file, release: p.release, label: `Replace the file of ${m.title} (Radarr)`, confirm: true };
           return { source: `library: one movie matched "${title.slice(0, 60)}"`, data: { proposal, pending: 'Nothing has run. A Confirm button appears under your reply. Reply in one short line that names the movie and says Confirm will delete its file. Do not repeat this note.' } };
         }
         const sn = m.kind === 'series' ? season : undefined;

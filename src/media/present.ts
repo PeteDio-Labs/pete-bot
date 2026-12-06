@@ -23,7 +23,7 @@ export function createPresenter(store: PendingStore = mediaPending, run: typeof 
       }
       if (p.confirm) {
         const id = store.add(p);
-        await message.reply({ content: `**${p.label}**\n${(p.action === 'download' || p.action === 'replace') && p.preview ? `${p.preview}\n` : ''}${p.action === 'replace' ? '⚠ Confirm deletes that file. ' : ''}Tap Confirm to run it. It expires in 10 minutes.`, components: [proposalRow(id)] });
+        await message.reply({ content: `**${p.label}**\n${p.action === 'download' && p.preview ? `${p.preview}\n` : ''}${p.action === 'replace' ? `File: ${(p.file ?? `id ${p.fileId}`).slice(-300)}\nRelease to blocklist: ${p.release.slice(0, 300)}\n⚠ Confirm deletes that file. ` : ''}Tap Confirm to run it. It expires in 10 minutes.`, components: [proposalRow(id)] });
         continue;
       }
       // An update check reads the stack and changes nothing, so it runs without a tap.

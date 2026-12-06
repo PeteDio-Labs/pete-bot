@@ -202,6 +202,19 @@ describe('presenting proposals', () => {
     expect(store.size).toBe(1);
     expect(m.reply.mock.calls[0]![0].components).toHaveLength(1);
   });
+  it('shows both the file and the release of a replacement, however long the path', async () => {
+    const store = new PendingStore();
+    const m = msg();
+    const file = `${'d/'.repeat(400)}The Runner (2026).mkv`;
+    const release = `${'R'.repeat(500)}.1080p`;
+    await createPresenter(store, vi.fn() as never)(m.message, [{ action: 'replace', title: 'The Runner', fileId: 70, grabId: 900, file, release, label: 'Replace The Runner', confirm: true }]);
+    const content = String(m.reply.mock.calls[0]![0].content);
+    expect(content).toContain('The Runner (2026).mkv');
+    expect(content).toContain('File:');
+    expect(content).toContain('Release to blocklist:');
+    expect(content.length).toBeLessThan(2000);
+    expect(m.reply.mock.calls[0]![0].components).toHaveLength(1);
+  });
   it('runs an update check without a button', async () => {
     const store = new PendingStore();
     config.updates.token = 'x'.repeat(30);
@@ -278,18 +291,22 @@ describe('download proposals and clarification cards', () => {
 });
 
 describe('replace proposals', () => {
-  it('runs a confirmed replacement through lab-agent and says a failure', async () => {
+  const p = { action: 'replace' as const, title: 'The Runner', fileId: 70, grabId: 900, file: 'The Runner (2026)/x.mkv', release: 'The.Runner.2026.1080p', label: 'l', confirm: true as const };
+  it('runs a confirmed replacement with the card\'s ids and says a failure', async () => {
     const media = { url: 'http://x', token: 't', timeoutMs: 1000 };
-    const p = { action: 'replace' as const, title: 'The Runner', preview: 'Dry run: would delete the file f', label: 'l', confirm: true as const };
-    expect(await runProposal(p, { media, replace: async (t) => ({ kind: 'done', message: `replaced ${t}` }) })).toEqual({ kind: 'text', ok: true, text: 'The Runner: replaced The Runner' });
+    let got: unknown;
+    expect(await runProposal(p, { media, replace: async (t, target) => { got = [t, target]; return { kind: 'done', message: `replaced ${t}` }; } })).toEqual({ kind: 'text', ok: true, text: 'The Runner: replaced The Runner' });
+    expect(got).toEqual(['The Runner', { fileId: 70, grabId: 900 }]);
     const bad = await runProposal(p, { media, replace: async () => ({ kind: 'failed', reason: 'tracerr says no' }) });
     expect(bad.kind === 'text' && !bad.ok && bad.text).toContain('tracerr says no');
   });
-  it('keeps a replace proposal with a preview and drops one without', async () => {
+  it('keeps a replace proposal whole, even with a title over 120 characters, and drops one without ids', () => {
+    const long = 'T'.repeat(190);
     const out = parseProposals([
-      { action: 'replace', title: 'The Runner', preview: 'Dry run: would delete', label: 'Replace', confirm: true },
-      { action: 'replace', title: 'No preview', label: 'bad' },
+      { ...p, title: long },
+      { action: 'replace', title: 'No ids', release: 'r', label: 'bad', confirm: true },
     ]);
-    expect(out.map((p) => p.action)).toEqual(['replace']);
+    expect(out.map((x) => x.action)).toEqual(['replace']);
+    expect(out[0] && 'title' in out[0] && out[0].title).toBe(long);
   });
 });

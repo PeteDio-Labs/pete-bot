@@ -46,7 +46,7 @@ export interface LabServerDeps {
   /** The confirmed download search: tracerr's request_missing_search for one title. Absent, a download act answers 404. */
   actDownload?: (title: string, season?: number, kind?: 'series' | 'movie') => Promise<string>;
   /** The confirmed movie replacement: tracerr's request_replace_movie. Absent, a replace act answers 404. */
-  actReplace?: (title: string) => Promise<string>;
+  actReplace?: (title: string, fileId: number, grabId: number) => Promise<string>;
   /** One drift run, single-flight (PET-671). Absent, POST /v1/drift/run answers 404. */
   runDrift?: () => Promise<DriftOutcome>;
   /** The staging clock's last state. Absent, GET /v1/staging answers 404. */
@@ -67,7 +67,7 @@ const MediaBody = z
   .strict();
 const ActBody = z.union([
   z.object({ kind: z.enum(['series', 'movie']), id: z.number().int().min(0).max(10_000_000) }).strict(),
-  z.object({ action: z.literal('replace'), title: z.string().trim().min(1).max(200) }).strict(),
+  z.object({ action: z.literal('replace'), title: z.string().trim().min(1).max(200), fileId: z.number().int().min(0), grabId: z.number().int().min(0) }).strict(),
   z.object({ action: z.literal('download'), title: z.string().trim().min(1).max(200), season: z.number().int().min(0).max(100).optional(), kind: z.enum(['series', 'movie']).optional() }).strict(),
 ]);
 const CHECK_TIMEOUT_MS = 10_000;
@@ -140,7 +140,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
       let body: z.infer<typeof ActBody>;
       try {
         const parsed = ActBody.safeParse(await req.json());
-        if (!parsed.success) return json({ error: 'body must be {"kind": "series" or "movie", "id": <whole number>} or {"action": "download", "title": "...", "season": <optional>} or {"action": "replace", "title": "..."}' }, 400);
+        if (!parsed.success) return json({ error: 'body must be {"kind": "series" or "movie", "id": <whole number>} or {"action": "download", "title": "...", "season": <optional>} or {"action": "replace", "title": "...", "fileId": <n>, "grabId": <n>}' }, 400);
         body = parsed.data;
       } catch {
         return json({ error: 'body is not JSON' }, 400);
@@ -149,7 +149,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
         let message: string;
         if ('action' in body && body.action === 'replace') {
           if (!deps.actReplace) return json({ error: 'movie replacement is not configured' }, 404);
-          message = await deps.actReplace(body.title);
+          message = await deps.actReplace(body.title, body.fileId, body.grabId);
           log('media act done', { action: 'replace', titleLength: body.title.length });
         } else if ('action' in body) {
           if (!deps.actDownload) return json({ error: 'downloads are not configured' }, 404);

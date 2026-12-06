@@ -217,7 +217,7 @@ const handler = createLabHandler({
   model: cfg.model,
   mediaTools,
   actDownload: cfg.tracerr ? (title, season, kind) => searchMissingViaTracerr(cfg.tracerr!, title, season, { kind }) : undefined,
-  actReplace: cfg.tracerr ? (title) => replaceMovieViaTracerr(cfg.tracerr!, title) : undefined,
+  actReplace: cfg.tracerr ? (title, fileId, grabId) => replaceMovieViaTracerr(cfg.tracerr!, title, { fileId, grabId }) : undefined,
   actBazarr: bazarrCfg ? (kind, id) => searchMissing(bazarrCfg, kind, id) : undefined,
   checks,
   log,

@@ -201,19 +201,46 @@ export async function searchMissingViaTracerr(cfg: TracerrConfig, title: string,
   return text.slice(0, 400);
 }
 
+/** What tracerr's dry run names, carried into the confirmed call so a card cannot delete a file it did not show. */
+export interface ReplacePreview {
+  text: string;
+  fileId: number;
+  grabId: number;
+  file: string | null;
+  release: string;
+}
+
+/**
+ * The dry run of `request_replace_movie`: nothing changes. The reply names the file and the release and ends with a
+ * DETAILS line of JSON; a reply without it is refused, so no card is built without the ids it needs.
+ */
+export async function previewReplaceViaTracerr(cfg: TracerrConfig, title: string): Promise<ReplacePreview> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  const text = await tracerrWrite(cfg, 'request_replace_movie', { title, dry_run: true }, 'replacement');
+  if (!/^Dry run: would delete/i.test(text)) throw new LabToolError(`tracerr would not replace the movie: ${text.slice(0, 300)}`);
+  const m = /\nDETAILS (\{.*\})\s*$/s.exec(text);
+  let d: { file_id?: unknown; grab_id?: unknown; file?: unknown; release?: unknown } = {};
+  try {
+    d = m ? JSON.parse(m[1]!) : {};
+  } catch {
+    // fall through to the refusal below
+  }
+  if (!Number.isInteger(d.file_id) || !Number.isInteger(d.grab_id) || typeof d.release !== 'string') {
+    throw new LabToolError('tracerr answered the dry run without the file and release ids, so no card is offered');
+  }
+  return { text: text.slice(0, text.indexOf('\nDETAILS')).slice(0, 1200), fileId: d.file_id as number, grabId: d.grab_id as number, file: typeof d.file === 'string' ? d.file : null, release: d.release };
+}
+
 /**
  * The write lab-agent sends to tracerr to replace a movie that downloaded as the wrong film:
  * `request_replace_movie` deletes that movie's one file, blocklists the release Radarr grabbed and searches again.
- * ⚠ IT DELETES A FILE. Only POST /v1/media/act reaches it, after you tapped Confirm on a card that quoted
- * the dry run, and only a reply that says the file was deleted counts as done.
+ * ⚠ IT DELETES A FILE. Only POST /v1/media/act reaches it, after you tapped Confirm. It names the file id and grab id
+ * the card showed; tracerr refuses when either changed, and only a reply that says the file was deleted counts as done.
  */
-export async function replaceMovieViaTracerr(cfg: TracerrConfig, title: string, opts: { dryRun?: boolean } = {}): Promise<string> {
+export async function replaceMovieViaTracerr(cfg: TracerrConfig, title: string, target: { fileId: number; grabId: number }): Promise<string> {
   if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
-  const text = await tracerrWrite(cfg, 'request_replace_movie', { title, dry_run: opts.dryRun === true }, 'replacement');
-  if (opts.dryRun) {
-    if (!/^Dry run: would delete/i.test(text)) throw new LabToolError(`tracerr would not replace the movie: ${text.slice(0, 300)}`);
-    return text.slice(0, 600);
-  }
+  if (!Number.isInteger(target.fileId) || !Number.isInteger(target.grabId)) throw new LabToolError('tracerr: a replacement needs the file and grab ids from the dry run');
+  const text = await tracerrWrite(cfg, 'request_replace_movie', { title, expect_file_id: target.fileId, expect_grab_id: target.grabId, dry_run: false }, 'replacement');
   if (!/^Radarr accepted: deleted/.test(text)) throw new LabToolError(`tracerr did not replace the movie: ${text.slice(0, 400)}`);
   return text.slice(0, 600);
 }

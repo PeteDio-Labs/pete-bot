@@ -300,37 +300,42 @@ describe('replacing a wrong movie', () => {
       return new Response(JSON.stringify(status === 200 ? { ok: true, result: { tool: 'request_replace_movie', timing: { toolMs: 3 }, text } } : { ok: false, error: text }), { status });
     }) as never,
   });
-  const DRY = 'Dry run: would delete the file Never After Dark (2026)/x.mkv (2.0 GiB) of "Never After Dark", blocklist the release "N.A.D.1080p", and search for a different one.';
+  const details = { file_id: 70, grab_id: 900, file: 'Never After Dark (2026)/x.mkv', size: 2147483648, release: 'N.A.D.1080p' };
+  const DRY = `Dry run: would delete the file Never After Dark (2026)/x.mkv (2.0 GiB) of "Never After Dark", blocklist the release "N.A.D.1080p", and search for a different one.\nDETAILS ${JSON.stringify(details)}`;
 
-  it('dry-runs first and puts the file and release on the card', async () => {
+  it('dry-runs first and carries the file and grab ids on the card', async () => {
     const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
     const res = await callTool(t, { action: 'replace', title: 'Never After Dark' });
-    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'replace', title: 'Never After Dark', confirm: true, preview: expect.stringContaining('N.A.D.1080p') });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'replace', title: 'Never After Dark', confirm: true, fileId: 70, grabId: 900, release: 'N.A.D.1080p', file: 'Never After Dark (2026)/x.mkv' });
     expect(bodies.at(-1)).toMatchObject({ url: 'http://t/api/tool/request_replace_movie', title: 'Never After Dark', dry_run: true });
   });
-  it('makes no card when tracerr refuses, and refuses a show', async () => {
-    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Radarr has no file for "Never After Dark", so there is nothing to replace. Nothing was changed.'));
-    expect((await callTool(t, { action: 'replace', title: 'Never After Dark' })).ok).toBe(false);
-    expect((await callTool(t, { action: 'replace', title: 'Never After Dark', kind: 'series' })).ok).toBe(false);
+  it('makes no card when tracerr refuses, omits the ids, or the title is a show', async () => {
+    const refuse = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Radarr has no file for "Never After Dark", so there is nothing to replace. Nothing was changed.'));
+    expect((await callTool(refuse, { action: 'replace', title: 'Never After Dark' })).ok).toBe(false);
+    expect((await callTool(refuse, { action: 'replace', title: 'Never After Dark', kind: 'series' })).ok).toBe(false);
+    const noIds = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Dry run: would delete the file x of "Y", blocklist the release "Z", and search for a different one.'));
+    expect((await callTool(noIds, { action: 'replace', title: 'Never After Dark' })).ok).toBe(false);
   });
   it('makes no card without tracerr configured', async () => {
     const t = proposeActionTool({ ...CFG, fetch: router() as never });
     expect((await callTool(t, { action: 'replace', title: 'Never After Dark' })).ok).toBe(false);
   });
-  it('reports only a real deletion as done', async () => {
+  it('sends the dry run\'s ids on the live call and reports only a real deletion as done', async () => {
     const { replaceMovieViaTracerr } = await import('./tools/tracerr.js');
-    expect(await replaceMovieViaTracerr(tracerr('Radarr accepted: deleted the file x of "Y", and blocklisted "Z".'), 'Y')).toContain('deleted');
-    await expect(replaceMovieViaTracerr(tracerr('Radarr reports 2 files for "Y", so nothing was changed.'), 'Y')).rejects.toThrow('did not replace');
-    await expect(replaceMovieViaTracerr(tracerr('forbidden', 403), 'Y')).rejects.toThrow('write callers');
-    await expect(replaceMovieViaTracerr(tracerr('Radarr accepted: deleted x'), 'Y', { dryRun: true })).rejects.toThrow('would not replace');
+    const t = { fileId: 70, grabId: 900 };
+    expect(await replaceMovieViaTracerr(tracerr('Radarr accepted: deleted the file x of "Y", blocklisted "Z", and queued a search for a replacement.'), 'Y', t)).toContain('deleted');
+    expect(bodies.at(-1)).toMatchObject({ title: 'Y', expect_file_id: 70, expect_grab_id: 900, dry_run: false });
+    await expect(replaceMovieViaTracerr(tracerr('The file or release of "Y" changed since the dry run, so nothing was changed.'), 'Y', t)).rejects.toThrow('did not replace');
+    await expect(replaceMovieViaTracerr(tracerr('forbidden', 403), 'Y', t)).rejects.toThrow('write callers');
   });
-  it('runs through the act endpoint, and a missing tool answers 404', async () => {
+  it('runs through the act endpoint with the ids, rejects a body without them, and a missing tool answers 404', async () => {
     const act = vi.fn().mockResolvedValue('done');
-    const mk = (actReplace?: (t: string) => Promise<string>) =>
+    const mk = (actReplace?: (t: string, f: number, g: number) => Promise<string>) =>
       createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actReplace, actBazarr: undefined });
-    const req = () => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify({ action: 'replace', title: 'Y' }) });
+    const req = (body: unknown = { action: 'replace', title: 'Y', fileId: 70, grabId: 900 }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
     expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
-    expect(act).toHaveBeenCalledWith('Y');
+    expect(act).toHaveBeenCalledWith('Y', 70, 900);
+    expect((await mk(act)(req({ action: 'replace', title: 'Y' }))).status).toBe(400);
     expect((await mk(undefined)(req())).status).toBe(404);
   });
 });

@@ -95,8 +95,9 @@ export function parseProposals(raw: unknown): Proposal[] {
       out.push({ action: 'subtitles', kind: p.kind, id: p.id as number, title: p.title.slice(0, 120), label, confirm: true });
     } else if (p.action === 'download' && (p.kind === 'series' || p.kind === 'movie') && typeof p.title === 'string' && (p.season === undefined || (Number.isInteger(p.season) && (p.season as number) >= 0 && (p.season as number) <= 100))) {
       out.push({ action: 'download', kind: p.kind, title: p.title.slice(0, 120), ...(p.season !== undefined ? { season: p.season as number } : {}), ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 200) } : {}), label, confirm: true });
-    } else if (p.action === 'replace' && typeof p.title === 'string' && typeof p.preview === 'string' && p.preview) {
-      out.push({ action: 'replace', title: p.title.slice(0, 120), preview: p.preview.slice(0, 400), label, confirm: true });
+    } else if (p.action === 'replace' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && Number.isInteger(p.fileId) && Number.isInteger(p.grabId) && typeof p.release === 'string' && p.release) {
+      // The title is the exact string the dry run resolved: never shortened, only display text is.
+      out.push({ action: 'replace', title: p.title, fileId: p.fileId as number, grabId: p.grabId as number, file: typeof p.file === 'string' ? p.file : null, release: p.release, label, confirm: true });
     } else if (p.action === 'choose' && Array.isArray(p.options)) {
       const options = (p.options as Array<Record<string, unknown>>)
         .filter((o) => typeof o?.label === 'string' && o.label && typeof o?.reply === 'string' && o.reply)
@@ -175,6 +176,7 @@ export async function actDownload(
 /** Asks lab-agent to replace one movie's file after a Confirm tap. */
 export async function actReplace(
   title: string,
+  target: { fileId: number; grabId: number },
   cfg: MediaClientConfig,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ActOutcome> {
@@ -184,7 +186,7 @@ export async function actReplace(
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
       method: 'POST',
       headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'replace', title }),
+      body: JSON.stringify({ action: 'replace', title, fileId: target.fileId, grabId: target.grabId }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {
