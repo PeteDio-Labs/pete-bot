@@ -20,6 +20,9 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { runMachine, planOnly } from './machine/machine.js';
+import { PROPOSE_TOOL } from './tools/propose.js';
+import { currentRequestId } from '../utils/requestId.js';
 import { ask, ASK_DEADLINE_MS, MEDIA_SYSTEM_PROMPT, type AskResult, type CallModel } from './agent.js';
 import { ModelError } from './ollama.js';
 import type { DriftOutcome } from './drift.js';
@@ -42,6 +45,8 @@ export interface LabServerDeps {
   deadlineMs?: number;
   /** The media assistant's tools (PET-869): tracerr and search. Absent, /v1/media/ask answers 404. */
   mediaTools?: Map<string, LabTool>;
+  /** LAB_MACHINE. Absent means off. */
+  machine?: 'off' | 'shadow' | 'on';
   /** The confirmed subtitle search (PET-869). Absent, /v1/media/act answers 404. */
   actBazarr?: (kind: 'series' | 'movie', id: number) => Promise<string>;
   /** The confirmed download search: tracerr's request_missing_search for one title. Absent, a download act answers 404. */
@@ -114,6 +119,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
     return Boolean(bearer) && timingSafeEqual(digest(bearer), want);
   };
 
+  let shadowAbort: AbortController | undefined;
   const handle = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
 
@@ -213,13 +219,52 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
       }
 
       if (busy) return json({ error: 'a question is already running' }, 429);
+      // A shadow plan from the last question must not hold the one GPU lane against this one.
+      shadowAbort?.abort();
       busy = true;
       const started = Date.now();
       try {
         const signal = AbortSignal.any([req.signal, AbortSignal.timeout(deps.deadlineMs ?? ASK_DEADLINE_MS)]);
-        const result: AskResult = isMedia
-          ? await ask(body.question, deps.mediaTools!, deps.callModel, deps.model, signal, { system: MEDIA_SYSTEM_PROMPT, history: body.history })
-          : await ask(body.question, deps.tools, deps.callModel, deps.model, signal);
+        // The machine sees read tools only: request_action is the one write path, and it stays in the original loop.
+        const machineTools = isMedia && deps.machine === 'on' ? new Map([...deps.mediaTools!].filter(([name]) => name !== PROPOSE_TOOL)) : undefined;
+        let machineRun: Awaited<ReturnType<typeof runMachine>> | undefined;
+        if (machineTools) {
+          machineRun = await runMachine(body.question, machineTools, deps.callModel, deps.model, signal, {
+            history: body.history,
+            onState: ({ state, ...rest }) => log('machine state', { state, ...rest }),
+          });
+          if (machineRun.kind === 'handoff') log('machine handoff', { reason: machineRun.reason, intent: machineRun.intent, requestId: currentRequestId() });
+        }
+        const result: AskResult & { machine?: unknown } =
+          machineRun?.kind === 'done'
+            ? machineRun.result
+            : isMedia
+              ? await ask(body.question, deps.mediaTools!, deps.callModel, deps.model, signal, { system: MEDIA_SYSTEM_PROMPT, history: body.history })
+              : await ask(body.question, deps.tools, deps.callModel, deps.model, signal);
+        if (isMedia && deps.machine === 'shadow') {
+          // One plan call beside the answer, logged and discarded. It runs no tool and never delays the reply.
+          const planTools = [...deps.mediaTools!.keys()].filter((n) => n !== PROPOSE_TOOL);
+          const used = result.toolCalls.map((t) => t.name);
+          const requestId = currentRequestId();
+          shadowAbort = new AbortController();
+          const shadowStart = Date.now();
+          void planOnly(body.question, planTools, deps.callModel, deps.model, AbortSignal.any([shadowAbort.signal, AbortSignal.timeout(30_000)]), body.history)
+            .then((p) =>
+              log('machine shadow', {
+                requestId,
+                ms: Date.now() - shadowStart,
+                titleInQuestion: p?.title ? body.question.toLowerCase().includes(p.title.toLowerCase()) : null,
+                intent: p?.intent ?? null,
+                planned: p?.tools ?? [],
+                used,
+                notes: p?.notes ?? [],
+                // The doctor is required for a "missing" plan. This is the miss the machine exists to stop.
+                doctorSkippedByLoop: p?.intent === 'missing' && !used.includes('ask_doctor'),
+                unparsed: p === null,
+              }),
+            )
+            .catch((err: unknown) => log('machine shadow failed', { requestId, error: (err as Error)?.name ?? 'unknown' }));
+        }
         const derived = isMedia && deps.metrics ? deps.metrics.recordAsk(result, [...deps.mediaTools!.keys()]) : undefined;
         log(isMedia ? 'media ask answered' : 'ask answered', { ms: Date.now() - started, turns: result.turns, tools: result.toolCalls, toolErrors: result.toolErrors, usage: result.usage, incomplete: result.incomplete, ...(derived && { toolsOffered: deps.mediaTools!.size, retries: derived.retries, noTool: derived.noTool }) });
         return json(result);
