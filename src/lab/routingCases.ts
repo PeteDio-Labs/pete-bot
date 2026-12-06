@@ -12,5 +12,7 @@ export const CASES: Array<{ question: string; expect: string[] }> = [
   { question: 'Are the ZFS pools healthy?', expect: ['check_storage_pools'] },
   { question: 'How much disk space is left?', expect: ['check_disk_space'] },
   { question: 'Are the indexers working?', expect: ['check_indexers'] },
+  { question: 'Are the NFS mounts ok?', expect: ['check_mounts'] },
+  { question: 'Why is nothing downloading?', expect: ['diagnose_missing'] },
   { question: 'Does anything need an update?', expect: ['check_app_versions'] },
 ];

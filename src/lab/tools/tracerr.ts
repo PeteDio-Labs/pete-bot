@@ -1,5 +1,5 @@
 /**
- * The media tools (PET-869): tracerr's thirteen read-only tools as lab tools, so the media
+ * The media tools (PET-869): tracerr's read-only tools as lab tools, so the media
  * assistant's Qwen loop can ask "where is X stuck" and read the verdict tracerr computed.
  *
  * tracerr picks nothing here. The model picks a tool by its description and tracerr's
@@ -15,7 +15,7 @@
  * returns that text as data so the model reports it. A non-2xx, a non-JSON body or an
  * unreachable tracerr throws, because then tracerr itself did not answer.
  *
- * ⚠ READ-ONLY BY CONSTRUCTION. Only POST /api/tool/<name> for the thirteen names below is
+ * ⚠ READ-ONLY BY CONSTRUCTION. Only POST /api/tool/<name> for the names below is
  * called. tracerr has no write tool, and this module has no other route.
  */
 import { z } from 'zod';
@@ -70,6 +70,16 @@ export const TRACERR_SPECS: Spec[] = [
     name: 'check_storage_pools',
     description: 'State of the ZFS pools on pve02 (media and downloads), read from inside the plex guest. Use it when many titles fail to play at once, or to check the pools after the USB enclosure reset. Not for one named title. It reports the pool state, not free space.',
     input: z.object({}),
+  },
+  {
+    name: 'check_mounts',
+    description: 'Whether the Sonarr and Radarr guests can list their NFS mounts (library and downloads) inside five seconds. Use it after a power outage, or when imports hang or fail.',
+    input: z.object({}),
+  },
+  {
+    name: 'diagnose_missing',
+    description: 'One bundle for "why is X missing" or "why is nothing downloading": indexers, queue errors, VPN, disk space and mounts, each read and reported. Give a title to add its trace. Use it first when the cause is unknown.',
+    input: z.object({ title: title(false) }),
   },
   {
     name: 'check_disk_space',
