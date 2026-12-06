@@ -17,7 +17,8 @@ export function createDoctorHandler(opts: { token: string; tools: Map<DoctorChec
     const url = new URL(req.url);
     if (url.pathname === '/health') return Response.json({ ok: true, checks: [...opts.tools.keys()] });
     if (url.pathname !== '/v1/diagnose' || req.method !== 'POST') return Response.json({ error: 'not found' }, { status: 404 });
-    const bearer = req.headers.get('authorization')?.replace(/^Bearer /, '') ?? null;
+    const header = req.headers.get('authorization') ?? '';
+    const bearer = header.startsWith('Bearer ') ? header.slice(7) : null;
     if (!opts.token || !tokenOk(bearer, opts.token)) return Response.json({ error: 'unauthorized' }, { status: 401 });
     const parsed = ask.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return Response.json({ error: 'bad request', detail: parsed.error.issues.map((i) => i.path.join('.')).join(',') }, { status: 400 });

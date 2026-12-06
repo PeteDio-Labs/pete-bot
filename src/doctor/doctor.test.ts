@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { DOCTOR_CHECKS, diagnose, doctorTools } from './doctor.js';
+import { DOCTOR_CHECKS, diagnose, doctorTools, looksWrong } from './doctor.js';
+import { askDoctorTool } from '../lab/tools/doctor.js';
 import { createDoctorHandler } from './server.js';
 import { TRACERR_SPECS } from '../lab/tools/tracerr.js';
 
@@ -55,7 +56,24 @@ describe('media-doctor', () => {
   });
 });
 
-import { askDoctorTool } from '../lab/tools/doctor.js';
+describe('looksWrong', () => {
+  it('passes healthy phrasings and catches a failure past 400 characters', async () => {
+    for (const t of ['tunnel up, no leak, port matches', '0 failed, 12 ok', 'not low: 40% free', 'down: 0']) expect(looksWrong(t)).toBe(false);
+    for (const t of ['indexer unhealthy', '3 errors', 'pool media SUSPENDED']) expect(looksWrong(t)).toBe(true);
+    const d = await diagnose(tools({ list_queue_errors: `${'ok row. '.repeat(80)}failed to import` }));
+    expect(d.findings.find((f) => f.check === 'list_queue_errors')!.status).toBe('attention');
+  });
+  it('treats empty tracerr text as unreadable', async () => {
+    const d = await diagnose(tools({ check_vpn: '   ' }));
+    expect(d.findings.find((f) => f.check === 'check_vpn')!.status).toBe('unreadable');
+  });
+  it('refuses a call with no Bearer prefix', async () => {
+    const h = createDoctorHandler({ token: 'secret', tools: tools() });
+    const r = await h(new Request('http://d/v1/diagnose', { method: 'POST', headers: { authorization: 'secret' }, body: '{}' }));
+    expect(r.status).toBe(401);
+  });
+});
+
 describe('ask_doctor', () => {
   it('forwards the question with the bearer and fails on a refusal or a bad body', async () => {
     let seen: { url: string; init?: RequestInit } | undefined;

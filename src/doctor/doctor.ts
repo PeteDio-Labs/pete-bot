@@ -5,9 +5,9 @@
  * card. The doctor holds one fixed list of tracerr reads and no write tool, so a wrong or steered
  * question can only read. lab-agent gets one tool, `ask_doctor`, instead of the whole list.
  *
- * ⚠ THE CODE DECIDES. No model picks a check or a verdict. The checks run in a fixed order, root
- * causes first (storage, disk, VPN, indexers, queue, then the named title), and tracerr's own text
- * is the evidence for each.
+ * ⚠ THE CODE DECIDES. No model picks a check or a verdict. The checks run together and the findings
+ * come back in a fixed order, root causes first (storage, disk, VPN, indexers, queue, then the named
+ * title). tracerr's own text is the evidence for each.
  *
  * ⚠ SAY WHAT WAS EXAMINED. The summary names how many checks it read, how many it could not, and
  * which looked wrong, so "0 problems" and "read nothing" never look alike. A check that throws is
@@ -50,18 +50,30 @@ export interface DoctorQuestion {
 
 // Words in tracerr's text that mean a human should look. A heuristic, so the finding carries the
 // text itself and the summary calls it "looks wrong", not "is broken".
-const ATTENTION = /\b(suspended|degraded|faulted|offline|critical|low|full|leak|down|backed off|backoff|disabled|failed|failing|error|stuck|blocked|not answering|missing|no file)\b/i;
+const ATTENTION = /\b(suspended|degraded|faulted|offline|unhealthy|unavailable|critical|low|full|leaks?|leaking|down|backed off|backoff|disabled|failed|failing|errors?|stalled|stuck|blocked|not answering|missing|no file)\b/i;
+// Healthy phrasings that contain a failure word: "no leak", "0 failed", "not low", "down: 0".
+const HEALTHY = /\b(no|not|without|zero|0)\s+(leaks?|errors?|failed|failing|down|low|full|stuck|blocked|missing|backoff|problems?)\b|\b(down|failed|errors?|missing|stuck|blocked)\s*[:=]\s*0\b/gi;
 
-function noteOf(data: unknown): { text: string; failed: boolean } {
-  const body = data as { ok?: unknown; error?: unknown; result?: { text?: unknown } } | null;
-  if (body?.ok === false) return { text: String(body.error ?? 'tracerr reported ok=false').slice(0, 400), failed: true };
-  const text = typeof body?.result?.text === 'string' ? body.result.text : JSON.stringify(data ?? {});
-  return { text: text.slice(0, 400), failed: false };
+/** True when the text has a failure word left after healthy phrasings are removed. */
+export function looksWrong(text: string): boolean {
+  return ATTENTION.test(text.replace(HEALTHY, ' '));
 }
 
+/** The full text, so the match sees all of it. Only the stored note is cut. */
+function noteOf(data: unknown): { text: string; failed: boolean } {
+  const body = data as { ok?: unknown; error?: unknown; result?: { text?: unknown } } | null;
+  if (body?.ok === false) return { text: String(body.error ?? 'tracerr reported ok=false'), failed: true };
+  const text = typeof body?.result?.text === 'string' ? body.result.text : JSON.stringify(data ?? {});
+  return { text, failed: false };
+}
+
+/** Throws when tracerr's list no longer has one of the six, so a rename stops startup instead of degrading quietly. */
 export function doctorTools(cfg: TracerrConfig): Map<DoctorCheck, LabTool> {
   const allow = new Set<string>(DOCTOR_CHECKS);
-  return new Map(tracerrTools(cfg).filter((t) => allow.has(t.name)).map((t) => [t.name as DoctorCheck, t] as const));
+  const map = new Map(tracerrTools(cfg).filter((t) => allow.has(t.name)).map((t) => [t.name as DoctorCheck, t] as const));
+  const missing = DOCTOR_CHECKS.filter((c) => !map.has(c));
+  if (missing.length) throw new Error(`media-doctor: tracerr has no tool named ${missing.join(', ')}`);
+  return map;
 }
 
 export async function diagnose(tools: Map<DoctorCheck, LabTool>, q: DoctorQuestion = {}): Promise<Diagnosis> {
@@ -75,7 +87,8 @@ export async function diagnose(tools: Map<DoctorCheck, LabTool>, q: DoctorQuesti
         const input = check === 'trace_request' ? { title, ...(q.season !== undefined ? { season: q.season } : {}), ...(q.episode !== undefined ? { episode: q.episode } : {}) } : {};
         const out = await tool.run(tool.input.parse(input));
         const { text, failed } = noteOf(out.data);
-        return { check, status: failed || ATTENTION.test(text) ? 'attention' : 'ok', note: text };
+        if (!text.trim() || text === '{}') return { check, status: 'unreadable', note: 'tracerr answered with no text' };
+        return { check, status: failed || looksWrong(text) ? 'attention' : 'ok', note: text.slice(0, 400) };
       } catch (err) {
         return { check, status: 'unreadable', note: (err as Error).message.slice(0, 300) };
       }

@@ -73,6 +73,10 @@ const mediaTools = cfg.tracerr
       cfg.mediaToolkits,
     )
   : undefined;
+if (mediaTools && cfg.mediaToolkits.includes('doctor') && !cfg.doctor && cfg.mediaToolkits.length === 1) {
+  log('lab-agent refused to start', { error: 'LAB_MEDIA_TOOLKITS=doctor needs LAB_DOCTOR_TOKEN' });
+  process.exit(1);
+}
 // A kit can be valid and still select nothing (search with no search token, subtitles with no Bazarr key).
 // Refuse, so the route is not live with no tools behind it.
 if (mediaTools && mediaTools.size === 0) {

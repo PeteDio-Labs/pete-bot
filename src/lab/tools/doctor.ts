@@ -10,7 +10,7 @@ export function askDoctorTool(cfg: { baseUrl: string; token: string; fetch?: typ
   return {
     name: 'ask_doctor',
     description:
-      'Why a title or the whole media stack is missing things: runs the storage, disk, VPN, indexer, queue and title checks together and returns what looks wrong. Use it first for "why is X missing" or "why is nothing downloading". Read-only.',
+      'Why a title or the whole media stack is missing things: runs the storage, disk, VPN, indexer, queue and title checks together and returns what looks wrong. Use it first for "why is X missing" or "why is nothing downloading". Read-only. It runs beside the single-purpose tools and does not replace them.',
     input: z.object({
       title: z.string().min(1).max(200).optional().describe('The title, such as "Survivor"'),
       season: z.number().int().min(0).max(100).optional(),
