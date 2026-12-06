@@ -203,9 +203,12 @@ export function createAlertHandler(
   const hinting = new Set<string>();
   function addHint(dm: DMChannel, batchId: string, monitor: string, detail: string): void {
     if (!triager) return;
-    // One model call per monitor per incident message: a repeated DOWN heartbeat must not start another.
+    // One model call per monitor per incident message: a repeated DOWN heartbeat must not start another,
+    // also after the model said no action or failed. A key leaves the set when its incident closes.
     const key = `${batchId}\u0000${monitor}`;
-    const state = activeBatches().find((b) => b.id === batchId)?.monitors[monitor];
+    const open = activeBatches();
+    for (const k of hinting) if (!open.some((b) => b.id === k.slice(0, k.indexOf('\u0000')))) hinting.delete(k);
+    const state = open.find((b) => b.id === batchId)?.monitors[monitor];
     if (hinting.has(key) || state?.note) return;
     hinting.add(key);
     void (async () => {
@@ -222,8 +225,6 @@ export function createAlertHandler(
         });
       } catch (err) {
         logger.warn(`[alert] triage hint for ${monitor} failed: ${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        hinting.delete(key);
       }
     })();
   }
