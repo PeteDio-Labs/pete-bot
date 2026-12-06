@@ -1,5 +1,7 @@
 /** Questions and the tool each needs, for scripts/media-routing-eval.ts. */
 export const CASES: Array<{ question: string; expect: string[] }> = [
+  { question: 'Why is Survivor missing?', expect: ['ask_doctor'] },
+  { question: 'Why is nothing downloading?', expect: ['ask_doctor'] },
   { question: 'Where is The Body stuck?', expect: ['trace_request'] },
   { question: 'Who requested Blade?', expect: ['trace_request'] },
   { question: 'Do I have Survivor?', expect: ['find_in_library', 'trace_request'] },
