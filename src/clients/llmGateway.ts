@@ -8,7 +8,7 @@
  * would run it twice off the record. Never log the token or a message's text.
  */
 
-import { currentRequestId, outboundRequestIdHeaders } from '../utils/requestId.js';
+import { outboundRequestIdHeaders } from '../utils/requestId.js';
 export interface GatewaySettings {
   url: string;
   token: string;
@@ -59,7 +59,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
     res = await fetchImpl(`${s.url}/v1/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders() },
-      body: JSON.stringify({ ...call, requestId: call.requestId ?? currentRequestId() ?? crypto.randomUUID() }),
+      body: JSON.stringify({ ...call, requestId: call.requestId ?? crypto.randomUUID() }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch (err) {

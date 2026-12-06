@@ -24,12 +24,13 @@ describe('gatewayChat', () => {
     expect(JSON.parse(String(init.body)).requestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(r).toEqual({ message: { content: 'hi', tool_calls: [{ function: { name: 'a', arguments: {} } }] }, done_reason: 'stop', prompt_eval_count: 7, eval_count: 3 });
   });
-  it('forwards the scoped request id as the header and as the audit requestId', async () => {
+  it('forwards the scoped request id as the header and keeps a unique audit requestId per call', async () => {
     const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [], doneReason: 'stop', tokensIn: 1, tokensOut: 1 }));
     await withRequestId('scoped-req-1', () => gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f as unknown as typeof fetch));
     const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect((init.headers as Record<string, string>)['X-Request-ID']).toBe('scoped-req-1');
-    expect(JSON.parse(String(init.body)).requestId).toBe('scoped-req-1');
+    // The audit id is a per-call key (the gateway hashes caller + requestId), so it stays unique.
+    expect(JSON.parse(String(init.body)).requestId).toMatch(/^[0-9a-f-]{36}$/);
   });
   it('makes a header id when no request is in scope', async () => {
     const f = mock(async () => reply({ ok: true, text: 'hi', toolCalls: [], doneReason: 'stop', tokensIn: 1, tokensOut: 1 }));
