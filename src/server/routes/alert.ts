@@ -17,6 +17,7 @@
  * difference between a channel you read and one you mute — and a muted channel is how
  * the outage above reached nobody. alertStore owns the grouping rules.
  */
+import { withRetry } from '../../utils/resilience.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { Client, DMChannel, EmbedBuilder as Embed } from 'discord.js';
@@ -340,8 +341,11 @@ export function createAlertHandler(
       // verified 2026-09-09 against 0 guilds, which the documentation does not promise.
       // A failure here is logged loudly and returned as 502 rather than swallowed,
       // because an alert path that quietly 403s is the exact bug this route ends.
-      const user = await client.users.fetch(config.discord.ownerUserId);
-      const dm = (await user.createDM()) as DMChannel;
+      // Discord can blip while Kuma sends one webhook and never sends it again, so try again before the 502.
+      const dm = await withRetry(async () => {
+        const user = await client.users.fetch(config.discord.ownerUserId);
+        return (await user.createDM()) as DMChannel;
+      }, { tries: 3, baseMs: 1000 });
 
       const deliver = async (embed: Embed, batchId?: string) => {
         const sent = await dm.send({ embeds: [embed] });
