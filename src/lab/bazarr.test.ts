@@ -359,6 +359,15 @@ describe('replacing a wrong movie', () => {
     expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'replace', title: 'Runner', year: 2019 });
     expect(bodies.at(-1)).toMatchObject({ title: 'Runner', year: 2019, dry_run: true });
   });
+  it('ignores a year the model made up, and asks which movie instead of saying it is missing', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: twinRouter() }, tracerr(DRY));
+    const res = await callTool(t, { action: 'replace', title: 'The Runner', year: 2019 });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'choose' });
+    const res2 = await callTool(t, { action: 'replace', title: 'The Runner', year: 1999 });
+    expect(res2.ok && proposalOf(res2.text)).toMatchObject({ action: 'choose' });
+    const res3 = await callTool(t, { action: 'replace', title: 'Never After Dark', year: 1999 });
+    expect(res3.ok && proposalOf(res3.text)).toMatchObject({ action: 'replace', title: 'Never After Dark' });
+  });
   it('sends no year when the title is not shared', async () => {
     const t = proposeActionTool({ ...CFG, fetch: twinRouter() }, tracerr(DRY));
     const res = await callTool(t, { action: 'replace', title: 'Never After Dark' });
