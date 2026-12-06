@@ -22,7 +22,7 @@ import { HostIndex } from './tools/hosts.js';
 import { StagingClock, alertText, type GuestReading, type StagingState } from './stagingClock.js';
 import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, type DriftOutcome } from './drift.js';
 import { readKuma } from './tools/kuma.js';
-import { grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, tracerrTools } from './tools/tracerr.js';
+import { grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { askDoctorTool } from './tools/doctor.js';
@@ -228,6 +228,7 @@ const handler = createLabHandler({
   actReplace: cfg.tracerr ? (title, fileId, grabId) => replaceMovieViaTracerr(cfg.tracerr!, title, { fileId, grabId }) : undefined,
   actGrabRelease: cfg.tracerr ? (title, guid, indexerId) => grabReleaseViaTracerr(cfg.tracerr!, title, { guid, indexerId }) : undefined,
   actPlexRefresh: cfg.tracerr ? (section) => refreshPlexViaTracerr(cfg.tracerr!, section) : undefined,
+  actSeerrSync: cfg.tracerr ? () => seerrSyncViaTracerr(cfg.tracerr!) : undefined,
   actBazarr: bazarrCfg ? (kind, id) => searchMissing(bazarrCfg, kind, id) : undefined,
   checks,
   log,

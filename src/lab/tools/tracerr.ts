@@ -265,6 +265,18 @@ export async function refreshPlexViaTracerr(cfg: TracerrConfig, section: PlexSec
   return text.slice(0, 600);
 }
 
+/**
+ * The write lab-agent sends to tracerr after you tapped Confirm: `request_seerr_sync` starts seerr's availability-sync job
+ * and no other. It takes no title. With `dryRun` it changes nothing and says whether the job is idle.
+ * ⚠ It reports that the sync STARTED, not that it finished. A refusal (job running, job missing) throws, so a card never says "started" over a refusal.
+ */
+export async function seerrSyncViaTracerr(cfg: TracerrConfig, opts: { dryRun?: boolean } = {}): Promise<string> {
+  const text = await tracerrWrite(cfg, 'request_seerr_sync', { dry_run: opts.dryRun === true }, "start seerr's availability sync");
+  const want = opts.dryRun ? /Dry run: would start/ : /seerr accepted availability-sync/;
+  if (!want.test(text)) throw new LabToolError(`tracerr did not ${opts.dryRun ? 'plan' : 'start'} seerr's availability sync: ${text.slice(0, 400)}`);
+  return text.slice(0, 600);
+}
+
 /** What tracerr's dry run of `request_grab_release` names, carried into the confirmed call so a card cannot grab a release it did not show. */
 export interface GrabPreview {
   text: string;

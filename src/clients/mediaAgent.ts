@@ -103,6 +103,8 @@ export function parseProposals(raw: unknown): Proposal[] {
       out.push({ action: 'grab_release', title: p.title, guid: p.guid, indexerId: p.indexerId as number, release: p.release, seeders: p.seeders as number, label, confirm: true });
     } else if (p.action === 'plex_refresh' && (p.section === 'Movies' || p.section === 'TV Shows') && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200) {
       out.push({ action: 'plex_refresh', section: p.section, title: p.title.slice(0, 120), ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 300) } : {}), label, confirm: true });
+    } else if (p.action === 'seerr_sync') {
+      out.push({ action: 'seerr_sync', ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 300) } : {}), label, confirm: true });
     } else if (p.action === 'choose' && Array.isArray(p.options)) {
       const options = (p.options as Array<Record<string, unknown>>)
         .filter((o) => typeof o?.label === 'string' && o.label && typeof o?.reply === 'string' && o.reply)
@@ -245,6 +247,30 @@ export async function actPlexRefresh(section: 'Movies' | 'TV Shows', cfg: MediaC
       method: 'POST',
       headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ action: 'plex_refresh', section }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    });
+  } catch (err) {
+    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+  }
+  let body: { ok?: unknown; message?: unknown; error?: unknown };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+  }
+  if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
+  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+}
+
+/** Asks lab-agent to start seerr's availability sync after a Confirm tap. */
+export async function actSeerrSync(cfg: MediaClientConfig, fetchImpl: typeof fetch = fetch): Promise<ActOutcome> {
+  if (!cfg.token) return { kind: 'not-configured' };
+  let res: Response;
+  try {
+    res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
+      body: JSON.stringify({ action: 'seerr_sync' }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {

@@ -13,7 +13,7 @@
  */
 import { z } from 'zod';
 import { listItems, matchTitle, type Item, type BazarrConfig, type BazarrKind } from './bazarr.js';
-import { previewGrabViaTracerr, previewReplaceViaTracerr, refreshPlexViaTracerr, searchMissingViaTracerr, type PlexSection, type TracerrConfig } from './tracerr.js';
+import { previewGrabViaTracerr, previewReplaceViaTracerr, refreshPlexViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, type PlexSection, type TracerrConfig } from './tracerr.js';
 import { LabToolError, type LabTool } from './types.js';
 
 /** Mirrors UPDATE_TARGETS in src/clients/githubActions.ts. A test keeps the two equal. */
@@ -26,6 +26,7 @@ export type Proposal =
   | { action: 'replace'; title: string; fileId: number; grabId: number; file: string | null; release: string; label: string; confirm: true }
   | { action: 'grab_release'; title: string; guid: string; indexerId: number; release: string; seeders: number; label: string; confirm: true }
   | { action: 'plex_refresh'; section: PlexSection; title: string; preview?: string; label: string; confirm: true }
+  | { action: 'seerr_sync'; preview?: string; label: string; confirm: true }
   | { action: 'choose'; label: string; options: Array<{ label: string; reply: string }>; confirm: false }
   | { action: 'update_check'; target: (typeof PROPOSE_TARGETS)[number]; label: string; confirm: false }
   | { action: 'update_apply'; target: (typeof PROPOSE_TARGETS)[number]; label: string; confirm: true };
@@ -49,7 +50,7 @@ function resolve(items: Item[], title: string, kind: BazarrKind | undefined, rep
 
 export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: TracerrConfig): LabTool {
   const input = z.object({
-    action: z.enum(['subtitles', 'download', 'replace', 'grab_release', 'plex_refresh', 'choose', 'update_check', 'update_apply']),
+    action: z.enum(['subtitles', 'download', 'replace', 'grab_release', 'plex_refresh', 'seerr_sync', 'choose', 'update_check', 'update_apply']),
     kind: z.enum(['series', 'movie']).optional().describe('For download or subtitles: series or movie, to tell apart two items with one title'),
     season: z.number().int().min(0).max(100).optional().describe('For download of a show: the season number. Leave out for a movie or the whole show.'),
     question: z.string().min(3).max(200).optional().describe('For choose: the question to put on the card'),
@@ -68,6 +69,7 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
       'Propose an action. For subtitles, download, grab_release, plex_refresh, replace and update_apply this only asks the user to confirm and does not run it. Use action "download" with a title (and season for a show) when the user asks to get, grab, download or find episodes or a movie. ' +
       'Use action "grab_release" with a title when the user says a MOVIE is stuck because its releases have too few seeders. It grabs the one release held back only by the seeder minimum, and tracerr refuses any other case. ' +
       'Use action "plex_refresh" with a title when the user says a title is in Radarr or Sonarr but Plex does not show it. It scans that library section on both Plex servers and deletes nothing. ' +
+      'Use action "seerr_sync" (no title) when a title is in Plex and playable but seerr shows it as missing or partially available. It starts seerr\'s availability sync, which re-reads Plex, and deletes nothing. ' +
       'Use action "replace" with a title when the user says a MOVIE downloaded as the wrong film or is fake, wrong or the wrong cut. It deletes that movie\'s file and blocklists the release, so never use it for a plain download or for a show. ' +
       'Use action "subtitles" only when the user says subtitles or captions. When you cannot tell which they mean, or a title is unclear, call "choose" with a question and two to four options so the user taps instead of you guessing. ' +
       'Use action "subtitles" with a title to search for missing subtitles, ' +
@@ -80,6 +82,13 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
         if (!question || !options) throw new LabToolError('request_action: choose needs a question and two to four options');
         const proposal: Proposal = { action: 'choose', label: question, options, confirm: false };
         return { source: 'a clarification card', data: { proposal, pending: 'Nothing has run. Buttons appear under your reply. Reply in one short line that asks the question on the card. Do not repeat this note.' } };
+      }
+      if (action === 'seerr_sync') {
+        if (!tracerr) throw new LabToolError('request_action: tracerr is not configured on this host, so the seerr sync cannot run');
+        // The dry run refuses before any card when the job is running or missing.
+        const preview = await seerrSyncViaTracerr(tracerr, { dryRun: true });
+        const proposal: Proposal = { action: 'seerr_sync', preview: preview.slice(0, 300), label: "Run seerr's availability sync", confirm: true };
+        return { source: "seerr: the availability-sync job is idle", data: { proposal, pending: "Nothing has run. A Confirm button appears under your reply. Reply in one short line that says Confirm starts seerr's availability sync, which re-reads Plex, and that it starts the sync and does not wait for it. Do not repeat this note." } };
       }
       if (action === 'download' || action === 'subtitles' || action === 'replace' || action === 'plex_refresh' || action === 'grab_release') {
         if (!title) throw new LabToolError(`request_action: ${action} needs a title`);

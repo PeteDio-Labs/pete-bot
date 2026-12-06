@@ -12,7 +12,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import { actDownload, actGrabRelease, actMedia, actPlexRefresh, actReplace, type MediaClientConfig } from '../clients/mediaAgent.js';
+import { actDownload, actGrabRelease, actMedia, actPlexRefresh, actReplace, actSeerrSync, type MediaClientConfig } from '../clients/mediaAgent.js';
 import { runUpdate } from '../clients/githubActions.js';
 import type { UpdateOutcome } from '../clients/githubActions.js';
 import type { Proposal } from '../lab/tools/propose.js';
@@ -92,6 +92,7 @@ export interface RunDeps {
   download?: typeof actDownload;
   replace?: typeof actReplace;
   plexRefresh?: typeof actPlexRefresh;
+  seerrSync?: typeof actSeerrSync;
   grabRelease?: typeof actGrabRelease;
   update?: typeof runUpdate;
   media: MediaClientConfig;
@@ -112,6 +113,12 @@ export async function runProposal(p: Proposal, deps: RunDeps): Promise<ProposalR
     if (out.kind === 'done') return { kind: 'text', ok: true, text: `${p.title}: ${out.message}` };
     if (out.kind === 'not-configured') return { kind: 'text', ok: false, text: 'The media assistant is not configured on this host (`LAB_ASK_TOKEN` is empty). Nothing ran.' };
     return { kind: 'text', ok: false, text: `The grab did not run: ${out.reason.slice(0, 300)}` };
+  }
+  if (p.action === 'seerr_sync') {
+    const out = await (deps.seerrSync ?? actSeerrSync)(deps.media);
+    if (out.kind === 'done') return { kind: 'text', ok: true, text: out.message };
+    if (out.kind === 'not-configured') return { kind: 'text', ok: false, text: 'The media assistant is not configured on this host (`LAB_ASK_TOKEN` is empty). Nothing ran.' };
+    return { kind: 'text', ok: false, text: `The seerr sync did not run: ${out.reason.slice(0, 300)}` };
   }
   if (p.action === 'plex_refresh') {
     const out = await (deps.plexRefresh ?? actPlexRefresh)(p.section, deps.media);

@@ -327,6 +327,19 @@ describe('plex refresh proposals', () => {
   });
 });
 
+describe('seerr sync proposals', () => {
+  const p = { action: 'seerr_sync' as const, preview: 'Dry run: would start', label: 'l', confirm: true as const };
+  it('runs a confirmed sync with no title and says a failure', async () => {
+    const media = { url: 'http://x', token: 't', timeoutMs: 1000 };
+    expect(await runProposal(p, { media, seerrSync: async () => ({ kind: 'done', message: 'sync started' }) })).toEqual({ kind: 'text', ok: true, text: 'sync started' });
+    const bad = await runProposal(p, { media, seerrSync: async () => ({ kind: 'failed', reason: 'job is running' }) });
+    expect(bad.kind === 'text' && !bad.ok && bad.text).toContain('job is running');
+  });
+  it('keeps a seerr_sync proposal', () => {
+    expect(parseProposals([p]).map((x) => x.action)).toEqual(['seerr_sync']);
+  });
+});
+
 describe('grab_release proposals', () => {
   const p = { action: 'grab_release' as const, title: 'The Runner', guid: 'g-1', indexerId: 3, release: 'R.1080p', seeders: 2, label: 'l', confirm: true as const };
   it('runs a confirmed grab with the card\'s guid and indexer and says a failure', async () => {
