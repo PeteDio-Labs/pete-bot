@@ -118,6 +118,8 @@ async function runMachineInner(
   let modelCalls = 0;
   let replans = 0;
   let intent = 'unknown';
+  // Set when the deadline wins the race in act: a tool that finishes later must not change a result already returned.
+  let closed = false;
   const emit = (state: State, detail: Record<string, unknown> = {}) => opts.onState?.({ state, requestId: currentRequestId(), ...detail });
 
   const finish = (answer: string, incomplete: boolean): MachineResult => ({
@@ -126,114 +128,122 @@ async function runMachineInner(
   });
   const stopped = (why: string) => finish(`${why} Read so far: ${toolCalls.map((t) => `${plain(t.name)}${t.ok ? '' : ' (failed)'}`).join(', ') || 'nothing'}.`, true);
 
-  const model1 = async (system: string, messages: Array<{ role: 'user' | 'assistant'; content: string }>): Promise<string> => {
-    modelCalls++;
-    let res;
-    try {
-      res = await callModel({ model, max_tokens: MAX_TOKENS, system: [{ type: 'text', text: system }], messages }, signal);
-    } catch (err) {
-      // Same as ask(): an abort is the deadline, not a model failure.
-      if (signal?.aborted) throw new DeadlineError();
-      throw err;
+  try {
+    const model1 = async (system: string, messages: Array<{ role: 'user' | 'assistant'; content: string }>): Promise<string> => {
+      modelCalls++;
+      let res;
+      try {
+        res = await callModel({ model, max_tokens: MAX_TOKENS, system: [{ type: 'text', text: system }], messages }, signal);
+      } catch (err) {
+        // Same as ask(): an abort is the deadline, not a model failure.
+        if (signal?.aborted) throw new DeadlineError();
+        throw err;
+      }
+      usage.input += num(res.usage?.input_tokens);
+      usage.output += num(res.usage?.output_tokens);
+      usage.cacheRead += num(res.usage?.cache_read_input_tokens);
+      return textOf(res);
+    };
+
+    const history = opts.history ?? [];
+    const planMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [...history, { role: 'user', content: question }];
+    const planSys = planSystem(available);
+
+    // PLAN, with one retry when the reply is not a plan.
+    const makePlan = async (extra?: string): Promise<Plan | null> => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (signal?.aborted || modelCalls >= MAX_MODEL_CALLS - 1) return null;
+        emit('plan', { attempt: attempt + 1, replan: replans });
+        const msgs = [...planMessages, ...(extra ? [{ role: 'user' as const, content: extra }] : []), ...(attempt ? [{ role: 'user' as const, content: 'That was not valid JSON. Reply with the JSON object only.' }] : [])];
+        const parsed = parsePlan(await model1(planSys, msgs));
+        if (parsed) return parsed;
+      }
+      return null;
+    };
+
+    if (signal?.aborted) return stopped('I stopped before a final answer: the deadline passed.');
+    let plan = await makePlan();
+    if (!plan) return signal?.aborted ? stopped('I stopped before a final answer: the deadline passed.') : { kind: 'handoff', reason: 'the plan was not valid JSON twice' };
+    intent = plan.intent;
+
+    if (!isReadIntent(intent)) {
+      emit('validate', { intent, handoff: intent !== 'unclear' });
+      if (intent === 'unclear' && plan.ask_user) {
+        proposals.push({ action: 'choose', label: plan.ask_user.question, options: plan.ask_user.options, confirm: false });
+        return finish(plan.ask_user.question, false);
+      }
+      return { kind: 'handoff', reason: `intent ${intent} is not a read intent`, intent };
     }
-    usage.input += num(res.usage?.input_tokens);
-    usage.output += num(res.usage?.output_tokens);
-    usage.cacheRead += num(res.usage?.cache_read_input_tokens);
-    return textOf(res);
-  };
 
-  const history = opts.history ?? [];
-  const planMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [...history, { role: 'user', content: question }];
-  const planSys = planSystem(available);
+    const tried = new Set<string>();
+    for (;;) {
+      const v = validatePlan({ ...plan, intent: intent as Plan['intent'] }, question, available);
+      notes.push(...v.notes);
+      const steps = v.plan.steps.filter((s) => !tried.has(s.tool));
+      emit('validate', { intent, steps: steps.map((s) => s.tool), notes: v.notes });
+      if (steps.length === 0) break;
 
-  // PLAN, with one retry when the reply is not a plan.
-  const makePlan = async (extra?: string): Promise<Plan | null> => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (signal?.aborted || modelCalls >= MAX_MODEL_CALLS - 1) return null;
-      emit('plan', { attempt: attempt + 1, replan: replans });
-      const msgs = [...planMessages, ...(extra ? [{ role: 'user' as const, content: extra }] : []), ...(attempt ? [{ role: 'user' as const, content: 'That was not valid JSON. Reply with the JSON object only.' }] : [])];
-      const parsed = parsePlan(await model1(planSys, msgs));
-      if (parsed) return parsed;
+      emit('act', { tools: steps.map((s) => s.tool) });
+      if (signal?.aborted) { closed = true; return stopped(DEADLINE_ANSWER); }
+      const aborted = new Promise<'aborted'>((res) => signal?.addEventListener('abort', () => res('aborted'), { once: true }));
+      const raced = await Promise.race([Promise.all(
+        steps.map(async (s): Promise<StepRecord> => {
+          tried.add(s.tool);
+          const tool = tools.get(s.tool);
+          const r = tool ? await callTool(tool, s.args) : ({ ok: false, error: `no tool named ${s.tool}` } as const);
+          if (!closed) toolCalls.push({ name: s.tool, ok: r.ok });
+          if (r.ok) {
+            const src = /"source":\s*"([^"]{0,200})/.exec(r.text)?.[1];
+            return { tool: s.tool, ok: true, source: src, data: r.text.slice(0, RESULT_CHARS) };
+          }
+          if (!closed) toolErrors.push({ name: s.tool, error: r.error.slice(0, MAX_ERROR_CHARS) });
+          return { tool: s.tool, ok: false, failed: classifyError(r.error) };
+        }),
+      ), aborted]);
+      if (raced === 'aborted') { closed = true; return stopped(DEADLINE_ANSWER); }
+      const batch = raced;
+      records.push(...batch);
+
+      const failed = batch.filter((r) => !r.ok);
+      emit('check', { ran: batch.length, failed: failed.map((f) => ({ tool: f.tool, class: f.failed })) });
+      if (failed.length === 0 || replans >= MAX_REPLANS || signal?.aborted) break;
+
+      replans++;
+      const next = await makePlan(`Those reads failed: ${JSON.stringify(failed.map((f) => ({ tool: f.tool, class: f.failed })))}. Already read: ${[...tried].join(', ')}. Plan other reads for the same question, or none.`);
+      if (!next) break;
+      plan = next;
     }
-    return null;
-  };
 
-  if (signal?.aborted) return stopped('I stopped before a final answer: the deadline passed.');
-  let plan = await makePlan();
-  if (!plan) return signal?.aborted ? stopped('I stopped before a final answer: the deadline passed.') : { kind: 'handoff', reason: 'the plan was not valid JSON twice' };
-  intent = plan.intent;
+    if (signal?.aborted) return stopped('I stopped before a final answer: the deadline passed.');
+    emit('report', { results: records.length });
+    // No read at all is not a complete answer.
+    const anyFailed = records.some((r) => !r.ok) || records.length === 0;
+    const banned = [...ALWAYS_BANNED, ...tools.keys()];
+    const template = (): string =>
+      [
+        ...records.filter((r) => r.ok).map((r) => `• ${r.source ?? `${r.tool} read`}`),
+        ...records.filter((r) => !r.ok).map((r) => `• Could not read ${plain(r.tool)}: ${r.failed}.`),
+        ...(records.length === 0 ? ['• No read ran, so I have no answer.'] : []),
+      ].join('\n');
 
-  if (!isReadIntent(intent)) {
-    emit('validate', { intent, handoff: intent !== 'unclear' });
-    if (intent === 'unclear' && plan.ask_user) {
-      proposals.push({ action: 'choose', label: plan.ask_user.question, options: plan.ask_user.options, confirm: false });
-      return finish(plan.ask_user.question, false);
+    let answer: string;
+    if (modelCalls >= MAX_MODEL_CALLS) {
+      answer = template();
+    } else {
+      const payload = JSON.stringify({ question, intent, results: records.map((r) => (r.ok ? { tool: r.tool, ok: true, source: r.source, untrustedData: r.data } : { tool: r.tool, ok: false, failed: r.failed })) });
+      const said = await model1(REPORT_SYSTEM, [...history, { role: 'user', content: payload }]);
+      const lower = said.toLowerCase();
+      // A plain word like "choose" is fine inside a longer word; a tool name or the card verb as a word is not.
+      const names = BANNED_PHRASE.test(said) || banned.some((b) => new RegExp(`\\b${b.toLowerCase()}\\b`).test(lower));
+      answer = !said || names ? template() : said;
+      if (names) notes.push('report named a tool; used the template');
     }
-    return { kind: 'handoff', reason: `intent ${intent} is not a read intent`, intent };
+    return finish(answer, anyFailed);
+  } catch (err) {
+    // A deadline inside a model call keeps what already ran, as ask() does.
+    if (err instanceof DeadlineError) return stopped(DEADLINE_ANSWER);
+    throw err;
   }
-
-  const tried = new Set<string>();
-  for (;;) {
-    const v = validatePlan({ ...plan, intent: intent as Plan['intent'] }, question, available);
-    notes.push(...v.notes);
-    const steps = v.plan.steps.filter((s) => !tried.has(s.tool));
-    emit('validate', { intent, steps: steps.map((s) => s.tool), notes: v.notes });
-    if (steps.length === 0) break;
-
-    emit('act', { tools: steps.map((s) => s.tool) });
-    const aborted = new Promise<'aborted'>((res) => signal?.addEventListener('abort', () => res('aborted'), { once: true }));
-    const raced = await Promise.race([Promise.all(
-      steps.map(async (s): Promise<StepRecord> => {
-        tried.add(s.tool);
-        const tool = tools.get(s.tool);
-        const r = tool ? await callTool(tool, s.args) : ({ ok: false, error: `no tool named ${s.tool}` } as const);
-        toolCalls.push({ name: s.tool, ok: r.ok });
-        if (r.ok) {
-          const src = /"source":\s*"([^"]{0,200})/.exec(r.text)?.[1];
-          return { tool: s.tool, ok: true, source: src, data: r.text.slice(0, RESULT_CHARS) };
-        }
-        toolErrors.push({ name: s.tool, error: r.error.slice(0, MAX_ERROR_CHARS) });
-        return { tool: s.tool, ok: false, failed: classifyError(r.error) };
-      }),
-    ), aborted]);
-    if (raced === 'aborted') return stopped(DEADLINE_ANSWER);
-    const batch = raced;
-    records.push(...batch);
-
-    const failed = batch.filter((r) => !r.ok);
-    emit('check', { ran: batch.length, failed: failed.map((f) => ({ tool: f.tool, class: f.failed })) });
-    if (failed.length === 0 || replans >= MAX_REPLANS || signal?.aborted) break;
-
-    replans++;
-    const next = await makePlan(`Those reads failed: ${JSON.stringify(failed.map((f) => ({ tool: f.tool, class: f.failed })))}. Already read: ${[...tried].join(', ')}. Plan other reads for the same question, or none.`);
-    if (!next) break;
-    plan = next;
-  }
-
-  if (signal?.aborted) return stopped('I stopped before a final answer: the deadline passed.');
-  emit('report', { results: records.length });
-  const anyFailed = records.some((r) => !r.ok);
-  const banned = [...ALWAYS_BANNED, ...tools.keys()];
-  const template = (): string =>
-    [
-      ...records.filter((r) => r.ok).map((r) => `• ${r.source ?? `${r.tool} read`}`),
-      ...records.filter((r) => !r.ok).map((r) => `• Could not read ${plain(r.tool)}: ${r.failed}.`),
-      ...(records.length === 0 ? ['• No read ran, so I have no answer.'] : []),
-    ].join('\n');
-
-  let answer: string;
-  if (modelCalls >= MAX_MODEL_CALLS) {
-    answer = template();
-  } else {
-    const payload = JSON.stringify({ question, intent, results: records.map((r) => (r.ok ? { tool: r.tool, ok: true, source: r.source, untrustedData: r.data } : { tool: r.tool, ok: false, failed: r.failed })) });
-    const said = await model1(REPORT_SYSTEM, [...history, { role: 'user', content: payload }]);
-    const lower = said.toLowerCase();
-    // A plain word like "choose" is fine inside a longer word; a tool name or the card verb as a word is not.
-    const names = BANNED_PHRASE.test(said) || banned.some((b) => new RegExp(`\\b${b.toLowerCase()}\\b`).test(lower));
-    answer = !said || names ? template() : said;
-    if (names) notes.push('report named a tool; used the template');
-  }
-  return finish(answer, anyFailed);
 }
 
 const DEADLINE_ANSWER = 'I stopped before a final answer: the deadline passed.';

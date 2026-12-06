@@ -271,6 +271,39 @@ describe('runMachine: review fixes', () => {
   });
 });
 
+describe('runMachine: second review fixes', () => {
+  it('keeps what ran when the deadline passes inside the report call', async () => {
+    const c = new AbortController();
+    let n = 0;
+    const call: CallModel = async () => {
+      n++;
+      if (n === 1) return plan({ intent: 'queue', steps: [{ tool: 'list_queue', args: {} }] });
+      c.abort();
+      throw new Error('aborted');
+    };
+    const out = await runMachine('what is downloading', toolMap(ok('list_queue')), call, 'qwen', c.signal);
+    if (out.kind !== 'done') throw new Error('expected done');
+    expect(out.result.incomplete).toBe(true);
+    expect(out.result.toolCalls.map((t) => t.name)).toEqual(['list_queue']);
+    expect(out.result.answer).toContain('list queue');
+  });
+  it('does not run tools when the deadline passed during the plan call', async () => {
+    const c = new AbortController();
+    const call: CallModel = async () => { c.abort(); return plan({ intent: 'queue', steps: [{ tool: 'list_queue', args: {} }] }); };
+    let ran = false;
+    const out = await runMachine('what is downloading', toolMap(tool('list_queue', async () => { ran = true; return { source: 's', data: {} }; })), call, 'qwen', c.signal);
+    expect(ran).toBe(false);
+    if (out.kind === 'done') expect(out.result.incomplete).toBe(true);
+  });
+  it('strips an invented year even when the question holds another year, and marks a no-read answer incomplete', async () => {
+    const v = validatePlan({ intent: 'status', title: 'The Runner 2019', steps: [] }, 'does The Runner exist, I saw it in 2023', new Set(['trace_request']));
+    expect(v.plan.steps[0]?.args).toEqual({ title: 'The Runner' });
+    const m = scripted([plan({ intent: 'status', steps: [] }), text('Nothing to report.')]);
+    const out = await runMachine('where is it', toolMap(ok('trace_request')), m.call, 'qwen', new AbortController().signal);
+    if (out.kind === 'done') expect(out.result.incomplete).toBe(true);
+  });
+});
+
 describe('planOnly (shadow mode)', () => {
   it('returns the validated plan and runs no tool', async () => {
     const m = scripted([plan({ intent: 'missing', title: 'X', steps: [] })]);
