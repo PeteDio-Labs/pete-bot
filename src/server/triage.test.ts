@@ -97,7 +97,7 @@ describe('gatewayTriager', () => {
     expect(await gatewayTriager(G, S, null, f)({ monitor: 'm', detail: 'd' })).toEqual({ act: true, why: 'disk full', step: 'free space' });
   });
   test('falls back to the direct triager when the gateway is unreachable', async () => {
-    const f = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
+    const f = (async () => { throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' }); }) as unknown as typeof fetch;
     const direct = async () => ({ act: false, why: 'blip', step: '' });
     expect(await gatewayTriager(G, S, direct, f)({ monitor: 'm', detail: 'd' })).toEqual({ act: false, why: 'blip', step: '' });
   });

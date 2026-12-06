@@ -43,6 +43,13 @@ export function gatewayFromEnv(url: string | undefined, token: string | undefine
   return { url: u, token: t };
 }
 
+/** Connection errors raised before any byte of the request leaves: refused, unresolved or unroutable. */
+const NEVER_SENT_CODES = new Set(['ConnectionRefused', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'FailedToOpenSocket']);
+function neverSent(err: unknown): boolean {
+  const e = err as { code?: string; cause?: { code?: string } };
+  return NEVER_SENT_CODES.has(e?.code ?? '') || NEVER_SENT_CODES.has(e?.cause?.code ?? '');
+}
+
 export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs: number, signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<OllamaLike> {
   const timeout = AbortSignal.timeout(timeoutMs);
   let res: Response;
@@ -55,10 +62,11 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
     });
   } catch (err) {
     if (signal?.aborted) throw err;
-    // A timeout is not proof the call never ran: the gateway may have queued it and still be working, so a
-    // direct retry would run it twice with one call off the record. Only a refused or failed connection falls back.
+    // Only a failure that proves the request was never sent may fall back. A timeout, a reset or a closed socket
+    // can follow a call the gateway already queued, and a direct retry would run it twice with one copy off the record.
     if ((err as Error).name === 'TimeoutError' || (err as Error).name === 'AbortError') throw new Error(`llm gateway gave no answer in ${timeoutMs} ms`);
-    throw new GatewayUnreachable(`llm gateway unreachable: ${(err as Error).message}`);
+    if (neverSent(err)) throw new GatewayUnreachable(`llm gateway unreachable: ${(err as Error).message}`);
+    throw new Error(`llm gateway call failed after the request may have been sent: ${(err as Error).message}`);
   }
   const text = await res.text();
   if (!res.ok) throw new Error(`llm gateway answered HTTP ${res.status}: ${text.slice(0, 200)}`);

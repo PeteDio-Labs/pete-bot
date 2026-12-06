@@ -51,7 +51,7 @@ describe('ollamaCaller', () => {
   it('raises a named error for HTTP failures and unreachable hosts', async () => {
     const down = ollamaCaller('http://o', 8192, (async () => reply('no model', 404)) as unknown as typeof fetch);
     await expect(down(body)).rejects.toThrow('ollama answered HTTP 404');
-    const dead = ollamaCaller('http://o', 8192, (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch);
+    const dead = ollamaCaller('http://o', 8192, (async () => { throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' }); }) as unknown as typeof fetch);
     await expect(dead(body)).rejects.toBeInstanceOf(ModelError);
   });
   describe('through the llm gateway', () => {
@@ -69,7 +69,7 @@ describe('ollamaCaller', () => {
     });
     it('goes direct to Ollama only when the gateway cannot be reached', async () => {
       const f = mock(async (url: string) => {
-        if (url.startsWith('http://127.0.0.1:3100')) throw new Error('ECONNREFUSED');
+        if (url.startsWith('http://127.0.0.1:3100')) throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' });
         return reply({ message: { content: 'direct' } });
       });
       const res = await ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body);

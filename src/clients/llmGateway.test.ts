@@ -24,8 +24,14 @@ describe('gatewayChat', () => {
     expect(r).toEqual({ message: { content: 'hi', tool_calls: [{ function: { name: 'a', arguments: {} } }] }, done_reason: 'stop', prompt_eval_count: 7, eval_count: 3 });
   });
   it('raises GatewayUnreachable when the connection fails', async () => {
-    const f = (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch;
+    const f = (async () => { throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' }); }) as unknown as typeof fetch;
     await expect(gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f)).rejects.toBeInstanceOf(GatewayUnreachable);
+  });
+  it.each(['ECONNRESET', 'UND_ERR_SOCKET', 'ConnectionClosed'])('does not fall back on %s, which can follow an accepted request', async (code) => {
+    const f = (async () => { throw Object.assign(new Error('socket closed'), { code }); }) as unknown as typeof fetch;
+    const err = await gatewayChat(S, { caller: 'c', messages: [] }, 1000, undefined, f).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(GatewayUnreachable);
   });
   it('raises a plain error, not GatewayUnreachable, when the gateway answers with an error', async () => {
     const f = (async () => reply({ error: 'unauthorized' }, 401)) as unknown as typeof fetch;
