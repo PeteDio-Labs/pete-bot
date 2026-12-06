@@ -22,7 +22,7 @@ import { HostIndex } from './tools/hosts.js';
 import { StagingClock, alertText, type GuestReading, type StagingState } from './stagingClock.js';
 import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, type DriftOutcome } from './drift.js';
 import { readKuma } from './tools/kuma.js';
-import { searchMissingViaTracerr, tracerrTools } from './tools/tracerr.js';
+import { replaceMovieViaTracerr, searchMissingViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { proposeActionTool } from './tools/propose.js';
@@ -217,6 +217,7 @@ const handler = createLabHandler({
   model: cfg.model,
   mediaTools,
   actDownload: cfg.tracerr ? (title, season, kind) => searchMissingViaTracerr(cfg.tracerr!, title, season, { kind }) : undefined,
+  actReplace: cfg.tracerr ? (title, fileId, grabId) => replaceMovieViaTracerr(cfg.tracerr!, title, { fileId, grabId }) : undefined,
   actBazarr: bazarrCfg ? (kind, id) => searchMissing(bazarrCfg, kind, id) : undefined,
   checks,
   log,
