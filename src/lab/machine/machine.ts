@@ -91,13 +91,13 @@ export async function planOnly(
   model: string,
   signal?: AbortSignal,
   history: HistoryTurn[] = [],
-): Promise<{ intent: string; tools: string[]; notes: string[]; title?: string } | null> {
+): Promise<{ intent: string; tools: string[]; notes: string[]; title?: string; rawTitle?: string } | null> {
   const available = new Set(toolNames);
-  const res = await callModel({ model, max_tokens: MAX_TOKENS, system: [{ type: 'text', text: planSystem(available) }], messages: [...history, { role: 'user', content: question }] }, signal);
+  const res = await callModel({ model, max_tokens: MAX_TOKENS, format: 'json', system: [{ type: 'text', text: planSystem(available) }], messages: [...history, { role: 'user', content: question }] }, signal);
   const plan = parsePlan(textOf(res));
   if (!plan) return null;
   const v = validatePlan(plan, question, available);
-  return { intent: v.plan.intent, tools: v.plan.steps.map((s) => s.tool), notes: v.notes, ...(v.plan.title ? { title: v.plan.title } : {}) };
+  return { intent: v.plan.intent, tools: v.plan.steps.map((s) => s.tool), notes: v.notes, ...(v.plan.title ? { title: v.plan.title } : {}), ...(plan.title ? { rawTitle: plan.title } : {}) };
 }
 
 async function runMachineInner(
@@ -129,11 +129,11 @@ async function runMachineInner(
   const stopped = (why: string) => finish(`${why} Read so far: ${toolCalls.map((t) => `${plain(t.name)}${t.ok ? '' : ' (failed)'}`).join(', ') || 'nothing'}.`, true);
 
   try {
-    const model1 = async (system: string, messages: Array<{ role: 'user' | 'assistant'; content: string }>): Promise<string> => {
+    const model1 = async (system: string, messages: Array<{ role: 'user' | 'assistant'; content: string }>, json = false): Promise<string> => {
       modelCalls++;
       let res;
       try {
-        res = await callModel({ model, max_tokens: MAX_TOKENS, system: [{ type: 'text', text: system }], messages }, signal);
+        res = await callModel({ model, max_tokens: MAX_TOKENS, ...(json ? { format: 'json' } : {}), system: [{ type: 'text', text: system }], messages }, signal);
       } catch (err) {
         // Same as ask(): an abort is the deadline, not a model failure.
         if (signal?.aborted) throw new DeadlineError();
@@ -155,7 +155,7 @@ async function runMachineInner(
         if (signal?.aborted || modelCalls >= MAX_MODEL_CALLS - 1) return null;
         emit('plan', { attempt: attempt + 1, replan: replans });
         const msgs = [...planMessages, ...(extra ? [{ role: 'user' as const, content: extra }] : []), ...(attempt ? [{ role: 'user' as const, content: 'That was not valid JSON. Reply with the JSON object only.' }] : [])];
-        const parsed = parsePlan(await model1(planSys, msgs));
+        const parsed = parsePlan(await model1(planSys, msgs, true));
         if (parsed) return parsed;
       }
       return null;

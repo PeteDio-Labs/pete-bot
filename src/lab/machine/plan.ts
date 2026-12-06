@@ -54,10 +54,11 @@ export function validatePlan(plan: Plan, question: string, available: ReadonlySe
     delete out.year;
     notes.push(`dropped year ${plan.year}: the question does not contain it`);
   }
+  // The title is cleaned for every intent, so a write intent that is handed back carries a clean one too.
+  if (out.title) out.title = stripYear(out.title, question);
   const spec = READ_INTENTS[plan.intent];
   if (!spec) return { plan: out, notes };
   // A year inside the title counts when the user typed that very year ("Blade Runner 2049"). The model's own `year` field does not.
-  if (out.title) out.title = stripYear(out.title, question);
   // ⚠ THE MODEL NAMES TOOLS, CODE WRITES ARGUMENTS. The plan prompt shows no tool schema, so an
   // argument the model wrote would be a guess. Each step's args come from the plan's title and season.
   const seen = new Set<string>();
