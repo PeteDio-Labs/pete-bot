@@ -718,6 +718,20 @@ describe('triage hint (PET-964)', () => {
     expect(Math.max(...sizes)).toBeLessThanOrEqual(4000);
   });
 
+  it('asks the model once for repeated DOWNs of one monitor while the first call runs', async () => {
+    const d = fakeDiscord();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const calls = vi.fn(async () => { await gate; return act(); });
+    const app = await appWithTriager(d.client, calls);
+    await post(app, downPayload('vault')).expect(200);
+    await post(app, downPayload('vault')).expect(200);
+    await post(app, downPayload('vault')).expect(200);
+    release();
+    await nap(30);
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
   it('does not run a model when no triager is set', async () => {
     const d = fakeDiscord();
     const app = await appWithTriager(d.client, null);

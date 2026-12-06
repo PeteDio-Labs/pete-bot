@@ -97,9 +97,7 @@ write, **Checks** and **Commit statuses** read, and **Metadata** read.
 
 `src/server/triage.ts` holds the local-model triage: it asks an Ollama server (`TRIAGE_OLLAMA_URL`, `TRIAGE_MODEL`
 default `qwen3:8b`, `TRIAGE_TIMEOUT_MS` default 4000, clamped to 500 to 15000; with `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN` both set the call goes through llm-gateway as caller `kuma-triage`, and Ollama direct is only the fallback for an unreachable gateway; `/v1/alert` sends the DM first, then edits the hint in, serialised per incident message and dropped first when an incident outgrows the embed) whether you must act, strips links,
-markdown and mentions from the reply, and caps each field. **It is not wired into `/v1/alert` yet.** A hint added after
-the DM has to be serialised with every heartbeat edit of the same batch and kept inside Discord's embed limit on every
-later render, and that design ships in its own PR. Until then a Kuma DOWN is the plain DM.
+markdown and mentions from the reply, and caps each field. The route stays plain when `TRIAGE_OLLAMA_URL` is unset, and the DM never waits for the model.
 
 ## The scheduled reports (PET-701)
 

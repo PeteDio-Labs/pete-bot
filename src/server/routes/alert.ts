@@ -179,8 +179,14 @@ export function createAlertHandler(
    * After the DM is out, ask the model for a hint and edit it in. Never awaited by the webhook, never throws,
    * and skipped for a monitor that already has a note, has recovered, or has no message to edit.
    */
+  const hinting = new Set<string>();
   function addHint(dm: DMChannel, batchId: string, monitor: string, detail: string): void {
     if (!triager) return;
+    // One model call per monitor per incident message: a repeated DOWN heartbeat must not start another.
+    const key = `${batchId}\u0000${monitor}`;
+    const state = activeBatches().find((b) => b.id === batchId)?.monitors[monitor];
+    if (hinting.has(key) || state?.note) return;
+    hinting.add(key);
     void (async () => {
       try {
         const result = await triager({ monitor, detail });
@@ -195,6 +201,8 @@ export function createAlertHandler(
         });
       } catch (err) {
         logger.warn(`[alert] triage hint for ${monitor} failed: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        hinting.delete(key);
       }
     })();
   }
