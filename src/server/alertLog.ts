@@ -44,14 +44,19 @@ export interface AlertEvent {
  * net, not a promise: it cannot know every credential format.
  */
 export function redact(text: string): string {
+  // Cut first: a probe message has no length cap, and the patterns below must never run over a huge string.
   return text
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [redacted]')
-    .replace(/\b(?:hvs|hvb|hvr|ghp|gho|ghs|ghu|github_pat|xox[abprs]|sk|AKIA|ASIA)[-_.A-Za-z0-9]{10,}/g, '[redacted]')
+    .slice(0, 2000)
+    .replace(/\bBearer\s+(?=[A-Za-z0-9._~+/=-]*[\d.])[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
+    .replace(/\bBasic\s+(?=[A-Za-z0-9+/=]*[A-Z])(?=[A-Za-z0-9+/=]*[a-z])[A-Za-z0-9+/=]{8,}/g, 'Basic [redacted]')
+    .replace(/\b(?:hvs|hvb|hvr|ghp|gho|ghs|ghu)[._][-_.A-Za-z0-9]{10,}/g, '[redacted]')
+    .replace(/\b(?:github_pat_|xox[abprs]-|sk-|AKIA|ASIA)[-_.A-Za-z0-9]{10,}/g, '[redacted]')
     .replace(/\bs\.[A-Za-z0-9]{20,}/g, '[redacted]')
     .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}/g, '[redacted]')
-    .replace(/(:\/\/)[^\s/@:]+:[^\s/@]+@/g, '$1[redacted]@')
+    .replace(/(:\/\/)[^\s/@:]{1,100}:[^\s/@]{1,100}@/g, '$1[redacted]@')
     // key=value, key: value and "key":"value", where the key ends in token, password, secret or key.
-    .replace(/(["']?[A-Za-z0-9_-]*(?:token|password|passwd|secret|api[_-]?key)["']?\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi, '$1[redacted]');
+    // The key prefix is bounded so a long run of word characters cannot make the match quadratic.
+    .replace(/(["']?[A-Za-z0-9_-]{0,40}(?:token|password|passwd|secret|api[_-]?key)["']?\s*[=:]\s*)("[^"]{0,200}"|'[^']{0,200}'|\S{1,200})/gi, '$1[redacted]');
 }
 
 export function alertLogPath(): string {
@@ -91,10 +96,18 @@ export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: stri
       mkdirSync(dir, { recursive: true });
       madeDirs.add(dir);
     }
+    let size = 0;
     try {
-      if (statSync(path).size > ALERT_LOG_MAX_BYTES) renameSync(path, `${path}.1`);
+      size = statSync(path).size;
     } catch {
       // No file yet: nothing to rotate.
+    }
+    if (size > ALERT_LOG_MAX_BYTES) {
+      try {
+        renameSync(path, `${path}.1`);
+      } catch (err) {
+        logger.warn(`[alertLog] cannot rotate ${path}: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
     appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: 'utf8', mode: 0o600 });
   } catch (err) {

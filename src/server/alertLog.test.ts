@@ -40,6 +40,13 @@ describe('redact', () => {
     const out = redact('access_token=zzz111 client_secret: yyy222 {"password":"xxx333"} Authorization: Basic dXNlcjpwYXNz https://bob:pw444@host/x X-Vault-Token: s.abcdefghijklmnopqrstuv ' + 'AKIA' + 'ABCDEFGHIJKLMNOP');
     expect(out).not.toMatch(/zzz111|yyy222|xxx333|dXNlcjpwYXNz|pw444|abcdefghijklmnopqrstuv|AKIAABCDEF/);
   });
+  it('stays fast on a huge probe message and does not redact ordinary words', () => {
+    const t = Date.now();
+    redact('a'.repeat(200_000));
+    redact('token'.repeat(40_000));
+    expect(Date.now() - t).toBeLessThan(500);
+    expect(redact('Basic connectivity check failed; skipping_validation_now; Invalid token: expired')).toContain('Basic connectivity check failed; skipping_validation_now');
+  });
   it('keeps ordinary text', () => {
     expect(redact('connect ECONNREFUSED 192.168.50.223:8200 after 5000 ms')).toBe('connect ECONNREFUSED 192.168.50.223:8200 after 5000 ms');
   });
@@ -72,6 +79,25 @@ describe('recordAlert and get_alert', () => {
     await expect(tool.run({ id: 'AL-00000' })).rejects.toThrow(/no alert AL-00000 in 1 log lines/);
     await expect(tool.run({ id: 'bad' })).rejects.toThrow(/must look like AL-/);
     await expect(alertTool(`${path}.missing`).run({ id: 'AL-00000' })).rejects.toThrow(/cannot be read/);
+  });
+});
+
+describe('get_alert reads', () => {
+  it('finds an ID in the rotated log and in the I, L, O look-alike spelling', async () => {
+    const path = tmpLog();
+    config.alerts.logPath = path;
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(`${path}.1`, `${JSON.stringify({ ts: 't', id: 'AL-0A1B2', kind: 'down', monitors: ['x'], detail: '' })}\n`);
+    recordAlert('down', 'AL-00000', ['a'], '');
+    const res = (await alertTool(path).run({ id: 'al-oAlB2' })) as { data: { events: unknown[] }; source: string };
+    expect(res.data.events).toHaveLength(1);
+    expect(res.source).toContain('rotated log');
+  });
+  it('says the rotated log was read when an ID is unknown', async () => {
+    const path = tmpLog();
+    config.alerts.logPath = path;
+    recordAlert('down', 'AL-00000', ['a'], '');
+    await expect(alertTool(path).run({ id: 'AL-11111' })).rejects.toThrow(/no rotated log/);
   });
 });
 
