@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { gatewayTriager, clampTimeout, limited, ollamaTriager, parseTriage, plain, triageNote, triagerFromEnv } from './triage.js';
+import { TRIAGE_BUSY, gatewayTriager, clampTimeout, limited, ollamaTriager, parseTriage, plain, triageNote, triagerFromEnv } from './triage.js';
 
 const reply = (content: string) => (async () => new Response(JSON.stringify({ message: { content } }))) as unknown as typeof fetch;
 
@@ -78,7 +78,9 @@ describe('limits', () => {
     const gate = new Promise<void>((r) => (release = r));
     const t = limited(async () => { await gate; return { act: true, why: 'a', step: 'b' }; }, 1);
     const first = t({ monitor: 'a', detail: '' });
-    expect(await t({ monitor: 'b', detail: '' })).toBeNull();
+    const skipped = await t({ monitor: 'b', detail: '' });
+    expect(skipped).toBe(TRIAGE_BUSY);
+    expect(triageNote(skipped)).toBeUndefined();
     release();
     expect((await first)?.step).toBe('b');
   });

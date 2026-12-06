@@ -221,7 +221,7 @@ export async function actGrabRelease(
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ action: 'grab_release', title, guid: target.guid, indexerId: target.indexerId }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });

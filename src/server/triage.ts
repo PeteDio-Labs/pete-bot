@@ -142,11 +142,14 @@ export function clampTimeout(raw: string | undefined): number {
   return Number.isFinite(n) && n >= 500 && n <= 15_000 ? Math.round(n) : 4000;
 }
 
-/** At most `max` calls run at once. A call over the limit is skipped, and its DM goes out plain. */
+/** What `limited` answers for a call it skipped. Compare by identity: the model was never asked, so the caller may try again. */
+export const TRIAGE_BUSY: TriageResult = Object.freeze({ act: false, why: 'triage busy', step: '' });
+
+/** At most `max` calls run at once. A call over the limit is skipped with TRIAGE_BUSY, and its DM goes out plain. */
 export function limited(t: Triager, max = 2): Triager {
   let running = 0;
   return async (i) => {
-    if (running >= max) return null;
+    if (running >= max) return TRIAGE_BUSY;
     running++;
     try {
       return await t(i);
