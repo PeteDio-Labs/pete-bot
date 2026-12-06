@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { LOKI_LINE_CHARS, LOKI_MAX_LINES, queryLogsTool, traceRequestTool } from './loki.js';
+import { LOKI_LINE_CHARS, LOKI_MAX_LINES, LOKI_RESULT_BYTES, queryLogsTool, traceRequestTool } from './loki.js';
 import { inputJsonSchema } from '../../mcp-kit/tool.js';
 
 const NOW = 1_800_000_000_000;
@@ -55,6 +55,34 @@ describe('query_logs', () => {
   it('has a JSON schema for MCP listing', () => {
     expect(inputJsonSchema(queryLogsTool(cfgWith(mock())).input)).toMatchObject({ type: 'object' });
     expect(inputJsonSchema(traceRequestTool(cfgWith(mock())).input)).toMatchObject({ type: 'object', required: ['request_id'] });
+  });
+});
+
+describe('output budget and guards', () => {
+  it('drops the oldest lines, never the newest, when the result is too large', async () => {
+    const values = Array.from({ length: 50 }, (_, i) => [ns(NOW - (50 - i) * 1000), `line${String(i).padStart(2, '0')} ${'y'.repeat(300)}`]);
+    const t = queryLogsTool(cfgWith(mock(async () => reply([{ stream: { host: 'h' }, values }]))));
+    const res = (await t.run(t.input.parse({ text: 'line', limit: 50 }))) as { source: string; data: { lines: { line: string }[] } };
+    const kept = res.data.lines;
+    expect(kept.length).toBeLessThan(50);
+    expect(kept[kept.length - 1]!.line.startsWith('line49')).toBe(true);
+    expect(JSON.stringify(res.data).length).toBeLessThanOrEqual(LOKI_RESULT_BYTES);
+    expect(res.source).toMatch(/\d+ oldest line\(s\) dropped/);
+  });
+  it('refuses a text that looks like a credential', async () => {
+    const t = queryLogsTool(cfgWith(mock(async () => reply([]))));
+    await expect(t.run(t.input.parse({ text: 'password=guess1' }))).rejects.toThrow(/looks like a credential/);
+    await expect(t.run(t.input.parse({ text: 'connection refused' }))).resolves.toBeDefined();
+  });
+  it('throws a clear error on a bad timestamp', async () => {
+    const t = queryLogsTool(cfgWith(mock(async () => reply([{ stream: {}, values: [['abc', 'x']] }]))));
+    await expect(t.run(t.input.parse({ text: 'ok' }))).rejects.toThrow(/timestamp/);
+  });
+  it('throws on status error and on a missing result', async () => {
+    for (const body of [{ status: 'error' }, { status: 'success', data: {} }]) {
+      const t = queryLogsTool(cfgWith(mock(async () => new Response(JSON.stringify(body)))));
+      await expect(t.run(t.input.parse({ text: 'ok' }))).rejects.toThrow();
+    }
   });
 });
 

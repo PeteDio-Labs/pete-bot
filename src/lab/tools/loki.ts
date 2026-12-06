@@ -20,6 +20,8 @@ import { fetchWithTimeout, LabToolError, type LabTool } from './types.js';
 export const LOKI_MAX_MINUTES = 360;
 export const LOKI_MAX_LINES = 200;
 export const LOKI_LINE_CHARS = 400;
+/** The tool output cap is 16 KiB. Stay under it here so the cut drops the OLDEST lines, never the newest. */
+export const LOKI_RESULT_BYTES = 12 * 1024;
 
 export interface LokiConfig {
   /** Such as http://192.168.50.240:3100 */
@@ -70,11 +72,24 @@ async function queryRange(cfg: LokiConfig, logql: string, minutes: number, limit
   const lines: Line[] = [];
   for (const s of body.data.result) {
     for (const [ts, text] of s.values ?? []) {
+      if (!/^\d{19}$/.test(String(ts))) throw new LabToolError('Loki returned a line with a timestamp that is not 19 digits');
       lines.push({ ts, host: s.stream?.host, unit: s.stream?.unit, level: s.stream?.level, job: s.stream?.job, line: redact(String(text)).slice(0, LOKI_LINE_CHARS) });
     }
   }
   lines.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
   return { lines: lines.slice(-limit), streams: body.data.result.length };
+}
+
+/** Drop the oldest lines until the JSON fits the budget. Returns what fits and how many were dropped. */
+function fit(lines: Line[]): { kept: ReturnType<typeof shape>[]; dropped: number } {
+  const all = lines.map(shape);
+  let from = 0;
+  let size = JSON.stringify(all).length;
+  while (size > LOKI_RESULT_BYTES && from < all.length - 1) {
+    size -= JSON.stringify(all[from]).length + 1;
+    from++;
+  }
+  return { kept: all.slice(from), dropped: from };
 }
 
 const shape = (l: Line) => ({ at: new Date(Number(BigInt(l.ts) / 1_000_000n)).toISOString(), host: l.host, unit: l.unit, level: l.level, job: l.job, line: l.line });
@@ -92,11 +107,13 @@ export function queryLogsTool(cfg: LokiConfig): LabTool {
   return {
     name: 'query_logs',
     description:
-      'Read recent log lines from Loki for one host, unit, level, text or request ID. Newest lines up to the limit, shown oldest first, cut to 400 characters and redacted. ' +
+      'Read recent log lines from Loki for one host, unit, level, text or request ID. Newest lines up to the limit (the oldest are dropped first if the result is too large), shown oldest first, cut to 400 characters and redacted. ' +
       'Give at least one of host, unit, text or request_id. Most hosts ship only warnings and above plus paging units, so an empty result does not prove nothing happened: read `source` for what was examined.',
     input,
     async run(i: z.infer<typeof input>) {
       if (!i.host && !i.unit && !i.text && !i.request_id) throw new LabToolError('give at least one of host, unit, text or request_id');
+      // Loki matches the raw line, so a text that looks like a credential would let a caller guess one a character at a time.
+      if (i.text && redact(i.text) !== i.text) throw new LabToolError('text looks like a credential; search for the surrounding words instead');
       const sel = ['job=~".+"'];
       if (i.host) sel.push(`host="${i.host}"`);
       if (i.unit) sel.push(`unit="${literal(i.unit)}"`);
@@ -107,9 +124,10 @@ export function queryLogsTool(cfg: LokiConfig): LabTool {
       const minutes = i.since_minutes ?? 30;
       const limit = i.limit ?? 50;
       const { lines, streams } = await queryRange(cfg, logql, minutes, limit);
+      const { kept, dropped } = fit(lines);
       return {
-        source: `Loki query_range: ${lines.length} line(s) from ${streams} stream(s) over the last ${minutes} min, limit ${limit}${lines.length >= limit ? ' (limit reached: older lines exist)' : ''}; selector ${logql}`,
-        data: { lines: lines.map(shape) },
+        source: `Loki query_range: ${lines.length} line(s) from ${streams} stream(s) over the last ${minutes} min, limit ${limit}${lines.length >= limit ? ' (limit reached: older lines exist)' : ''}${dropped ? `; ${dropped} oldest line(s) dropped to fit ${LOKI_RESULT_BYTES} bytes` : ''}; selector ${logql}; streams without a job label are not searched`,
+        data: { lines: kept },
       };
     },
   };
@@ -130,9 +148,10 @@ export function traceRequestTool(cfg: LokiConfig): LabTool {
       const minutes = i.since_minutes ?? 60;
       const { lines, streams } = await queryRange(cfg, `{job=~".+"} |= "${i.request_id}"`, minutes, LOKI_MAX_LINES);
       const hops = [...new Set(lines.map((l) => `${l.host ?? l.job ?? '?'}/${l.unit ?? l.job ?? '?'}`))];
+      const { kept, dropped } = fit(lines);
       return {
-        source: `Loki query_range for request ${i.request_id}: ${lines.length} line(s) from ${streams} stream(s) over the last ${minutes} min, limit ${LOKI_MAX_LINES}${lines.length >= LOKI_MAX_LINES ? ' (limit reached)' : ''}`,
-        data: { requestId: i.request_id, hops, lines: lines.map(shape) },
+        source: `Loki query_range for request ${i.request_id}: ${lines.length} line(s) from ${streams} stream(s) over the last ${minutes} min, limit ${LOKI_MAX_LINES}${lines.length >= LOKI_MAX_LINES ? ' (limit reached)' : ''}${dropped ? `; ${dropped} oldest line(s) dropped to fit ${LOKI_RESULT_BYTES} bytes` : ''}`,
+        data: { requestId: i.request_id, hops, lines: kept },
       };
     },
   };
