@@ -240,6 +240,8 @@ model did, not whether it was right. `scripts/media-routing-eval.ts` asks a fixe
 wrong-tool rate with the tool count. Each answered question also writes `toolsOffered`, `retries` and `noTool` to
 the journal line `media ask answered`.
 
+**State machine.** `LAB_MACHINE` is `off` (default), `shadow` or `on`. `off` runs the original loop. `shadow` runs the original loop for the answer, then makes one plan call that runs no tool and logs `machine shadow` with the planned tools beside the tools the loop used, so `doctorSkippedByLoop` counts the missed doctor runs. `on` answers read questions through plan, validate, act, check and report (`src/lab/machine/`). The model gets no tools in any state, a tool error reaches it as a class and never as text, and a report that names a tool is replaced by a template built from the results. A write intent (download, replace, subtitles, update) and an unparsable plan hand back to the original loop, which keeps the dry run and the Confirm tap. Caps: 2 replans and 5 model calls. Each `machine state` log line carries the request ID.
+
 **Toolkits.** `LAB_MEDIA_TOOLKITS` is a comma list of kits: `core` (find_in_library, trace_request, list_queue,
 list_queue_errors), `health` (check_vpn, diagnose_dead_download, check_storage_pools, check_disk_space, check_indexers), `audit` (check_seerr_drift,
 check_app_versions, list_partial_files, get_now_playing), `subtitles` (check_subtitles, find_subtitles, request_action) and `search`

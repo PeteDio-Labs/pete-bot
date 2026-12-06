@@ -77,6 +77,8 @@ const EnvSchema = z.object({
   // `lo` allowlist rule. The tools are offered only when the token is set, and the token is
   // lab-agent's own caller (`token_lab-agent`), never pete-bot's.
   LAB_MEDIA_TOOLKITS: z.string().optional(),
+  // The plan, act, check state machine for media questions. off: the original loop. shadow: the original loop answers and one plan call is logged beside it. on: read questions use the machine; writes still use the original loop.
+  LAB_MACHINE: z.enum(['off', 'shadow', 'on']).default('off'),
   LAB_METRICS_HOST: z.string().ip({ version: 'v4' }).optional(),
   LAB_METRICS_PORT: z.coerce.number().int().min(1024).max(65535).default(3019),
   LAB_METRICS_PEER: z.string().ip({ version: 'v4' }).default('192.168.50.240'),
@@ -120,6 +122,8 @@ export interface LabConfig {
   alertLogPath: string | null;
   /** The toolkits the media assistant offers (LAB_MEDIA_TOOLKITS). Every kit when unset. */
   mediaToolkits: string[];
+  /** LAB_MACHINE: off, shadow or on. */
+  machine: 'off' | 'shadow' | 'on';
   /** null while LAB_METRICS_HOST is unset: /metrics then answers on loopback only. */
   metrics: { host: string; port: number; peer: string } | null;
   /** null while no tracerr token is set: the media assistant then answers 404. */
@@ -210,6 +214,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     codexReview: e.LAB_CODEX_REVIEW_TOKEN ? { url: e.LAB_CODEX_REVIEW_URL, token: e.LAB_CODEX_REVIEW_TOKEN } : null,
     alertLogPath: e.LAB_ALERT_LOG_PATH ?? null,
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),
+    machine: e.LAB_MACHINE,
     metrics: e.LAB_METRICS_HOST ? { host: e.LAB_METRICS_HOST, port: e.LAB_METRICS_PORT, peer: e.LAB_METRICS_PEER } : null,
     tracerr: e.LAB_MTRACE_TOKEN ? { baseUrl: e.LAB_MTRACE_URL.replace(/\/$/, ''), token: e.LAB_MTRACE_TOKEN } : null,
     bazarr: e.LAB_BAZARR_KEY ? { baseUrl: e.LAB_BAZARR_URL.replace(/\/$/, ''), apiKey: e.LAB_BAZARR_KEY } : null,
