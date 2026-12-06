@@ -29,9 +29,9 @@ describe('media-doctor', () => {
     expect(d.findings).toHaveLength(6);
     expect(d.findings.find((f) => f.check === 'check_storage_pools')!.status).toBe('attention');
     expect(d.findings.find((f) => f.check === 'check_vpn')!.status).toBe('unreadable');
-    expect(d.findings.find((f) => f.check === 'check_indexers')!.status).toBe('attention');
-    expect(d.summary).toContain('Read 5 of 6 checks.');
-    expect(d.summary).toContain('Could not read: check_vpn.');
+    expect(d.findings.find((f) => f.check === 'check_indexers')!.status).toBe('unreadable');
+    expect(d.summary).toContain('Read 4 of 6 checks.');
+    expect(d.summary).toContain('Could not read: check_vpn, check_indexers.');
   });
 
   it('skips the title check when no title is given and never reports an empty pass', async () => {
@@ -44,6 +44,13 @@ describe('media-doctor', () => {
     expect(dead.summary).toContain('Read 0 of 5 checks.');
     expect(dead.summary).toContain('Nothing was read');
     expect(dead.summary).not.toContain('Nothing looks wrong');
+  });
+
+  it('rejects a whitespace title and a season with no title', async () => {
+    const h = createDoctorHandler({ token: 'secret', tools: tools() });
+    const post = (b: unknown) => h(new Request('http://d/v1/diagnose', { method: 'POST', headers: { authorization: 'Bearer secret' }, body: JSON.stringify(b) }));
+    expect((await post({ title: '   ' })).status).toBe(400);
+    expect((await post({ season: 2 })).status).toBe(400);
   });
 
   it('refuses with no token, a wrong token and unknown fields', async () => {
@@ -67,7 +74,7 @@ describe('looksWrong', () => {
     expect(looksWrong('tunnel disconnected, traffic unreachable')).toBe(true);
     const lead = `0 failed ${'row. '.repeat(120)}stalled`;
     expect(firstFlag(lead)).toBeGreaterThan(500);
-    for (const t of ['tunnel up, no leak, port matches', '0 failed, 12 ok', 'not low: 40% free', 'down: 0']) expect(looksWrong(t)).toBe(false);
+    for (const t of ['tunnel up, no leak, port matches', '0 failed, 12 ok', '0 stalled, 0 failed', 'warnings: none', 'No queue errors', 'nothing is stuck', 'not low: 40% free', 'down: 0']) expect(looksWrong(t)).toBe(false);
     for (const t of ['indexer unhealthy', '3 errors', 'pool media SUSPENDED']) expect(looksWrong(t)).toBe(true);
     const d = await diagnose(tools({ list_queue_errors: `${'ok row. '.repeat(80)}failed to import` }));
     expect(d.findings.find((f) => f.check === 'list_queue_errors')!.status).toBe('attention');

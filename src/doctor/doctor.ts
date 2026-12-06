@@ -52,7 +52,7 @@ export interface DoctorQuestion {
 // text itself and the summary calls it "looks wrong", not "is broken".
 const ATTENTION = /\b(suspended|degraded|faulted|offline|unhealthy|unavailable|critical|low|full|leaks?|leaking|down|backed off|backoff|disabled|failed|failing|errors?|stalled|stuck|blocked|not answering|unreachable|disconnected|not connected|inaccessible|time(d)? ?out|warnings?|missing|no file)\b/i;
 // Healthy phrasings that contain a failure word: "no leak", "0 failed", "not low", "down: 0".
-const HEALTHY = /\b(no|not|without|zero|0)\s+(leaks?|errors?|failed|failing|down|low|full|stuck|blocked|missing|backoff|problems?)\b|\b(down|failed|errors?|missing|stuck|blocked|disabled)\s*[:=]\s*(0|none)\b|\b(errors?\s*:\s*)?no known (data )?errors\b|\bno (critical|warnings?)\b|\b0\s*\/\s*\d+\s+\w+\s+(disabled|down|failed)\b/gi;
+const HEALTHY = /\b(errors?\s*:\s*)?no known (data )?errors\b|\b(nothing(\s+(is|was))?|no|not|without|zero|0|none)\s+(\w+\s+){0,2}?(leaks?|errors?|failed|failing|failures?|down|low|full|stalled|stuck|blocked|missing|backoff|problems?|warnings?|disabled|critical)\b|\b(leaks?|errors?|failed|failing|failures?|down|low|full|stalled|stuck|blocked|missing|backoff|problems?|warnings?|disabled|critical)\s*[:=]\s*(0|none|no)\b|\b(errors?\s*:\s*)?no known (data )?errors\b|\b0\s*\/\s*\d+\s+\w+\s+(disabled|down|failed)\b/gi;
 
 /** Index of the first failure word left after healthy phrasings are blanked out, or -1. Blanking keeps offsets. */
 export function firstFlag(text: string): number {
@@ -89,10 +89,12 @@ export async function diagnose(tools: Map<DoctorCheck, LabTool>, q: DoctorQuesti
         const input = check === 'trace_request' ? { title, ...(q.season !== undefined ? { season: q.season } : {}), ...(q.episode !== undefined ? { episode: q.episode } : {}) } : {};
         const out = await tool.run(tool.input.parse(input));
         const { text, failed } = noteOf(out.data);
+        // tracerr says ok:false when it cannot read its own backend, so nothing was examined.
+        if (failed) return { check, status: 'unreadable', note: text.slice(0, 300) };
         if (!text.trim()) return { check, status: 'unreadable', note: 'tracerr answered with no text' };
-        const wrong = failed || looksWrong(text);
+        const wrong = looksWrong(text);
         // Show the window around the first failure word, so the note carries the reason even past 400 characters.
-        const at = wrong && !failed ? Math.max(0, firstFlag(text) - 120) : 0;
+        const at = wrong ? Math.max(0, firstFlag(text) - 120) : 0;
         return { check, status: wrong ? 'attention' : 'ok', note: text.slice(at, at + 400) };
       } catch (err) {
         return { check, status: 'unreadable', note: (err as Error).message.slice(0, 300) };

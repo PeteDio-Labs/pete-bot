@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { diagnose, type DoctorCheck } from './doctor.js';
 import type { LabTool } from '../lab/tools/types.js';
 
-const ask = z.object({ title: z.string().min(1).max(200).optional(), season: z.number().int().min(0).max(100).optional(), episode: z.number().int().min(0).max(1000).optional() }).strict().refine((v) => v.title || (v.season === undefined && v.episode === undefined), { message: 'season and episode need a title', path: ['title'] });
+const ask = z.object({ title: z.string().trim().min(1).max(200).optional(), season: z.number().int().min(0).max(100).optional(), episode: z.number().int().min(0).max(1000).optional() }).strict().refine((v) => v.title || (v.season === undefined && v.episode === undefined), { message: 'season and episode need a title', path: ['title'] });
 
 function tokenOk(given: string | null, want: string): boolean {
   const a = Buffer.from(given ?? '');

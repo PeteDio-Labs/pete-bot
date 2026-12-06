@@ -77,6 +77,7 @@ if (mediaTools && cfg.mediaToolkits.includes('doctor') && !cfg.doctor && process
   log('lab-agent refused to start', { error: 'LAB_MEDIA_TOOLKITS names doctor but LAB_DOCTOR_TOKEN is not set' });
   process.exit(1);
 }
+if (mediaTools && !cfg.doctor) log('ask_doctor is not offered: LAB_DOCTOR_TOKEN is not set');
 // A kit can be valid and still select nothing (search with no search token, subtitles with no Bazarr key).
 // Refuse, so the route is not live with no tools behind it.
 if (mediaTools && mediaTools.size === 0) {
