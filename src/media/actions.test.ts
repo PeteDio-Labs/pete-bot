@@ -310,3 +310,19 @@ describe('replace proposals', () => {
     expect(out[0] && 'title' in out[0] && out[0].title).toBe(long);
   });
 });
+
+describe('plex refresh proposals', () => {
+  const p = { action: 'plex_refresh' as const, section: 'Movies' as const, title: 'The Runner', label: 'l', confirm: true as const };
+  it('runs a confirmed refresh for the card\'s section and says a failure', async () => {
+    const media = { url: 'http://x', token: 't', timeoutMs: 1000 };
+    let got: unknown;
+    expect(await runProposal(p, { media, plexRefresh: async (s) => { got = s; return { kind: 'done', message: 'scan started' }; } })).toEqual({ kind: 'text', ok: true, text: 'The Runner: scan started' });
+    expect(got).toBe('Movies');
+    const bad = await runProposal(p, { media, plexRefresh: async () => ({ kind: 'failed', reason: 'one server down' }) });
+    expect(bad.kind === 'text' && !bad.ok && bad.text).toContain('one server down');
+  });
+  it('keeps a valid refresh proposal and drops one with an unknown section', () => {
+    const out = parseProposals([p, { ...p, section: 'Music' }]);
+    expect(out.map((x) => x.action)).toEqual(['plex_refresh']);
+  });
+});
