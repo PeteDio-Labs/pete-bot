@@ -73,6 +73,35 @@ describe('validatePlan', () => {
   });
 });
 
+describe('validatePlan: review fixes', () => {
+  const available = new Set(['ask_doctor', 'trace_request', 'list_queue', 'check_vpn', 'check_storage_pools', 'check_indexers']);
+  it('keeps a year the user typed inside the title', () => {
+    const r = validatePlan({ intent: 'status', title: 'Blade Runner 2049', steps: [{ tool: 'trace_request', args: {} }] }, 'is Blade Runner 2049 downloaded', available);
+    expect(r.plan.steps[0]?.args).toEqual({ title: 'Blade Runner 2049' });
+  });
+  it('writes the arguments itself and ignores the ones the model wrote', () => {
+    const r = validatePlan({ intent: 'status', title: 'Dune', season: 2, steps: [{ tool: 'trace_request', args: { title: 'Evil', admin: true } }] }, 'where is Dune season 2', available);
+    expect(r.plan.steps[0]?.args).toEqual({ title: 'Dune', season: 2 });
+  });
+  it('falls back to the intent default when the plan names no read, and drops a titled read with no title', () => {
+    expect(validatePlan({ intent: 'queue', steps: [] }, 'what is downloading', available).plan.steps.map((s) => s.tool)).toEqual(['list_queue']);
+    expect(validatePlan({ intent: 'health', steps: [] }, 'is everything ok', available).plan.steps.map((s) => s.tool)).toEqual(['check_vpn', 'check_storage_pools', 'check_indexers']);
+    const r = validatePlan({ intent: 'status', steps: [] }, 'where is it', available);
+    expect(r.plan.steps).toEqual([]);
+    expect(r.notes.join(' ')).toContain('needs a title');
+  });
+});
+
+describe('classifyError: review fixes', () => {
+  it('reads 401 only as an HTTP status, and ranks refused above timeout', () => {
+    expect(classifyError('read 401 files')).toBe('other');
+    expect(classifyError('answered HTTP 403')).toBe('auth');
+    expect(classifyError('connection refused after a timeout')).toBe('refused');
+    expect(classifyError('connect ETIMEDOUT 10.0.0.1')).toBe('timeout');
+    expect(classifyError('empty password')).toBe('other');
+  });
+});
+
 describe('classifyError', () => {
   it('maps error text to a class and never returns the text', () => {
     expect(classifyError('tracerr answered HTTP 401 for http://192.168.50.237')).toBe('auth');
@@ -215,12 +244,39 @@ describe('intent table', () => {
   });
 });
 
+describe('runMachine: review fixes', () => {
+  it('turns a deadline that passes inside a model call into an incomplete answer, not a throw', async () => {
+    const c = new AbortController();
+    const call: CallModel = async () => { c.abort(); throw new Error('aborted'); };
+    const out = await runMachine('what is downloading', toolMap(ok('list_queue')), call, 'qwen', c.signal);
+    expect(out.kind).toBe('done');
+    if (out.kind === 'done') { expect(out.result.incomplete).toBe(true); expect(out.result.answer).toContain('deadline'); }
+  });
+  it('stops waiting on a slow tool when the deadline passes', async () => {
+    const c = new AbortController();
+    const slow = tool('list_queue', () => new Promise(() => undefined));
+    const m = scripted([plan({ intent: 'queue', steps: [{ tool: 'list_queue', args: {} }] })]);
+    setTimeout(() => c.abort(), 20);
+    const out = await runMachine('what is downloading', toolMap(slow), m.call, 'qwen', c.signal);
+    expect(out.kind).toBe('done');
+    if (out.kind === 'done') expect(out.result.incomplete).toBe(true);
+  });
+  it('writes fallback answers with plain words, not tool names, and lets the word choose through', async () => {
+    const m = scripted([plan({ intent: 'queue', steps: [{ tool: 'list_queue', args: {} }] }), plan({ intent: 'queue', steps: [] }), text('Choose a quiet hour; the queue is empty.')]);
+    const out = await runMachine('what is downloading', toolMap(fails('list_queue', 'HTTP 500')), m.call, 'qwen', new AbortController().signal);
+    if (out.kind === 'done') expect(out.result.answer).toBe('Choose a quiet hour; the queue is empty.');
+    const m2 = scripted([plan({ intent: 'queue', steps: [{ tool: 'list_queue', args: {} }] }), plan({ intent: 'queue', steps: [] }), text('Please use choose to pick.')]);
+    const out2 = await runMachine('what is downloading', toolMap(fails('list_queue', 'HTTP 500')), m2.call, 'qwen', new AbortController().signal);
+    if (out2.kind === 'done') { expect(out2.result.answer).toContain('list queue'); expect(out2.result.answer).not.toContain('list_queue'); }
+  });
+});
+
 describe('planOnly (shadow mode)', () => {
   it('returns the validated plan and runs no tool', async () => {
     const m = scripted([plan({ intent: 'missing', title: 'X', steps: [] })]);
     const r = await planOnly('why is X missing', ['ask_doctor', 'trace_request'], m.call, 'qwen', new AbortController().signal);
     expect(r?.intent).toBe('missing');
-    expect(r?.tools).toEqual(['ask_doctor']);
+    expect(r?.tools).toEqual(['ask_doctor', 'trace_request']);
     expect(m.bodies.length).toBe(1);
   });
   it('returns null when the model gives no plan', async () => {

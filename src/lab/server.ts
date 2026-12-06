@@ -119,6 +119,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
     return Boolean(bearer) && timingSafeEqual(digest(bearer), want);
   };
 
+  let shadowAbort: AbortController | undefined;
   const handle = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
 
@@ -218,6 +219,8 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
       }
 
       if (busy) return json({ error: 'a question is already running' }, 429);
+      // A shadow plan from the last question must not hold the one GPU lane against this one.
+      shadowAbort?.abort();
       busy = true;
       const started = Date.now();
       try {
@@ -243,10 +246,14 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
           const planTools = [...deps.mediaTools!.keys()].filter((n) => n !== PROPOSE_TOOL);
           const used = result.toolCalls.map((t) => t.name);
           const requestId = currentRequestId();
-          void planOnly(body.question, planTools, deps.callModel, deps.model, AbortSignal.timeout(30_000), body.history)
+          shadowAbort = new AbortController();
+          const shadowStart = Date.now();
+          void planOnly(body.question, planTools, deps.callModel, deps.model, AbortSignal.any([shadowAbort.signal, AbortSignal.timeout(30_000)]), body.history)
             .then((p) =>
               log('machine shadow', {
                 requestId,
+                ms: Date.now() - shadowStart,
+                titleInQuestion: p?.title ? body.question.toLowerCase().includes(p.title.toLowerCase()) : null,
                 intent: p?.intent ?? null,
                 planned: p?.tools ?? [],
                 used,

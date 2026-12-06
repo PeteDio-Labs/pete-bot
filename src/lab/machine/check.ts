@@ -7,10 +7,12 @@ export type ErrorClass = 'auth' | 'timeout' | 'refused' | 'empty' | 'other';
 
 export function classifyError(message: string): ErrorClass {
   const m = message.toLowerCase();
-  if (/\b(401|403)\b|refused the .*token|unauthori[sz]ed|forbidden/.test(m)) return 'auth';
-  if (/timed out|timeout|aborted/.test(m)) return 'timeout';
-  if (/econnrefused|connection refused|unreachable|econnreset|enotfound|connectionrefused/.test(m)) return 'refused';
-  if (/no match|read none|returned nothing|empty/.test(m)) return 'empty';
+  // Most specific first: a connection error that mentions a timeout is a refusal, and a 401 is read
+  // only as an HTTP status ("HTTP 401"), never as a bare number.
+  if (/econnrefused|connection refused|connectionrefused|unreachable|econnreset|enotfound/.test(m)) return 'refused';
+  if (/http (401|403)\b|\bstatus (401|403)\b|refused the .*token|unauthori[sz]ed|forbidden/.test(m)) return 'auth';
+  if (/timed out|timeout|etimedout|aborted/.test(m)) return 'timeout';
+  if (/no match|read none|returned nothing|nothing back/.test(m)) return 'empty';
   return 'other';
 }
 
