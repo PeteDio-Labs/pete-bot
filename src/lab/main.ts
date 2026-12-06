@@ -24,6 +24,7 @@ import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, t
 import { readKuma } from './tools/kuma.js';
 import { grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
+import { queryLogsTool, traceRequestTool } from './tools/loki.js';
 import { alertTool } from './tools/alerts.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { askDoctorTool } from './tools/doctor.js';
@@ -260,6 +261,7 @@ if (cfg.mcp) {
   // The Codex review tools join the MCP only. `tools` also feeds the /lab model loop, which must not be able to start a review.
   const mcpTools = new Map(tools);
   if (cfg.codexReview) for (const t of [queueCodexReviewTool(cfg.codexReview), codexReviewStatusTool(cfg.codexReview)]) mcpTools.set(t.name, t);
+  if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki)]) mcpTools.set(t.name, t);
   if (cfg.alertLogPath) mcpTools.set('get_alert', alertTool(cfg.alertLogPath));
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
