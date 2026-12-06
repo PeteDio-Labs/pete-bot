@@ -16,6 +16,9 @@ import { listItems, matchTitle, type Item, type BazarrConfig, type BazarrKind } 
 import { previewGrabViaTracerr, previewReplaceViaTracerr, refreshPlexViaTracerr, searchMissingViaTracerr, type PlexSection, type TracerrConfig } from './tracerr.js';
 import { LabToolError, type LabTool } from './types.js';
 
+/** How tracerr compares titles: no accents, no leading article, & as and, punctuation as a space. */
+const tracerrNorm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^(the|a|an)\s+/, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+
 /** Mirrors UPDATE_TARGETS in src/clients/githubActions.ts. A test keeps the two equal. */
 export const PROPOSE_TARGETS = ['plex', 'sonarr', 'radarr', 'prowlarr', 'bazarr', 'arr', 'plex-and-arr'] as const;
 export const PROPOSE_TOOL = 'request_action';
@@ -23,7 +26,7 @@ export const PROPOSE_TOOL = 'request_action';
 export type Proposal =
   | { action: 'subtitles'; kind: BazarrKind; id: number; title: string; label: string; confirm: true }
   | { action: 'download'; kind: BazarrKind; title: string; season?: number; preview?: string; label: string; confirm: true }
-  | { action: 'replace'; title: string; fileId: number; grabId: number; file: string | null; release: string; label: string; confirm: true }
+  | { action: 'replace'; title: string; year?: number; fileId: number; grabId: number; file: string | null; release: string; label: string; confirm: true }
   | { action: 'grab_release'; title: string; guid: string; indexerId: number; release: string; seeders: number; label: string; confirm: true }
   | { action: 'plex_refresh'; section: PlexSection; title: string; preview?: string; label: string; confirm: true }
   | { action: 'choose'; label: string; options: Array<{ label: string; reply: string }>; confirm: false }
@@ -60,6 +63,7 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
       .optional()
       .describe('For choose: two to four buttons'),
     title: z.string().min(2).max(200).optional().describe('For subtitles: the title to search subtitles for'),
+    year: z.number().int().min(1888).max(2200).optional().describe('For replace: the movie\'s release year, when the user or a choice names one, such as "Runner (2019)". Leave out otherwise.'),
     target: z.enum(PROPOSE_TARGETS).optional().describe('For update_check and update_apply: which services'),
   });
   return {
@@ -75,7 +79,7 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
       'When the user says update, install or upgrade, call update_apply for the named service, not update_check. ' +
       'Tell the user what you proposed. For subtitles and update_apply, say a Confirm button will follow. For update_check, say the check is starting.',
     input,
-    async run({ action, title, target, season, question, options, kind }: z.infer<typeof input>) {
+    async run({ action, title, target, season, question, options, kind, year }: z.infer<typeof input>) {
       if (action === 'choose') {
         if (!question || !options) throw new LabToolError('request_action: choose needs a question and two to four options');
         const proposal: Proposal = { action: 'choose', label: question, options, confirm: false };
@@ -95,8 +99,24 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
               ? `Replace the file of the movie ${m.title}`
               : `Download ${m.kind === 'series' && season !== undefined ? `season ${season} of ` : ''}the ${m.kind} ${m.title}`;
         if (action === 'replace' && kind === 'series') throw new LabToolError('request_action: replace works on movies only. For a show, ask for a download of the season.');
-        const r = resolve(await listItems(bazarr), title, action === 'replace' ? 'movie' : kind, reply);
-        if ('none' in r) throw new LabToolError(`request_action: no show or movie in the library matches "${title.slice(0, 60)}". Ask the user with a choose card whether to try another spelling.`);
+        const all = await listItems(bazarr);
+        // Tracerr ignores a leading article, so "The Runner" and "Runner" are one title to it. Two such movies
+        // become a card with their years, and the tap names the year; the write never picks between them.
+        let sharedTitle = false;
+        if (action === 'replace') {
+          const q = tracerrNorm(title);
+          const same = all.filter((i) => i.kind === 'movie' && tracerrNorm(i.title) === q);
+          sharedTitle = same.length > 1;
+          const pick = same.filter((i) => year === undefined || i.year === year);
+          if (sharedTitle && pick.length > 1) {
+            const opt = (i: Item) => ({ label: `${i.title}${i.year ? ` (${i.year})` : ''}`.slice(0, 40), reply: `Replace the file of the movie ${i.title}${i.year ? ` (${i.year})` : ''}` });
+            const card: Proposal = { action: 'choose', label: `Which "${title.slice(0, 60)}" do you mean?`, options: pick.slice(0, 4).map(opt), confirm: false };
+            return { source: `library: "${title.slice(0, 60)}" matches ${pick.length} movies`, data: { proposal: card, pending: 'Nothing has run. Buttons appear under your reply. Reply in one short line that asks which movie. Do not repeat this note.' } };
+          }
+        }
+        const pool = action === 'replace' && year !== undefined ? all.filter((i) => i.year === year) : all;
+        const r = resolve(pool, title, action === 'replace' ? 'movie' : kind, reply);
+        if ('none' in r) throw new LabToolError(`request_action: "${title.slice(0, 60)}"${year !== undefined ? ` (${year})` : ''} is not in the library, so nothing was changed. Tell the user that in one plain sentence. Do not call choose, and do not name a tool or an error.`);
         if ('card' in r) return { source: `library: "${title.slice(0, 60)}" needs a choice`, data: { proposal: r.card, pending: 'Nothing has run. Buttons appear under your reply. Reply in one short line that asks the question on the card. Do not repeat this note.' } };
         const m = r.item;
         if (action === 'subtitles') {
@@ -121,8 +141,15 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
         if (action === 'replace') {
           if (!tracerr) throw new LabToolError('request_action: tracerr is not configured on this host, so a movie cannot be replaced');
           // The dry run names the file and the release, so the card says what Confirm will delete. A refusal throws here, before any card.
-          const p = await previewReplaceViaTracerr(tracerr, m.title);
-          const proposal: Proposal = { action: 'replace', title: m.title, fileId: p.fileId, grabId: p.grabId, file: p.file, release: p.release, label: `Replace the file of ${m.title} (Radarr)`, confirm: true };
+          const y = sharedTitle ? m.year : undefined;
+          let p;
+          try {
+            p = await previewReplaceViaTracerr(tracerr, m.title, y);
+          } catch (e) {
+            if (!(e instanceof LabToolError)) throw e;
+            throw new LabToolError(`request_action: nothing was changed. Tell the user why in one plain sentence, without naming a tool or a card. Reason: ${e.message.slice(0, 300)}`);
+          }
+          const proposal: Proposal = { action: 'replace', title: m.title, ...(y !== undefined ? { year: y } : {}), fileId: p.fileId, grabId: p.grabId, file: p.file, release: p.release, label: `Replace the file of ${m.title} (Radarr)`, confirm: true };
           return { source: `library: one movie matched "${title.slice(0, 60)}"`, data: { proposal, pending: 'Nothing has run. A Confirm button appears under your reply. Reply in one short line that names the movie and says Confirm will delete its file. Do not repeat this note.' } };
         }
         const sn = m.kind === 'series' ? season : undefined;
