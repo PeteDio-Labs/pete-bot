@@ -103,20 +103,28 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
         // Tracerr ignores a leading article, so "The Runner" and "Runner" are one title to it. Two such movies
         // become a card with their years, and the tap names the year; the write never picks between them.
         let sharedTitle = false;
+        let yearUsed: number | undefined;
+        let pool = all;
         if (action === 'replace') {
           const q = tracerrNorm(title);
           const same = all.filter((i) => i.kind === 'movie' && tracerrNorm(i.title) === q);
           sharedTitle = same.length > 1;
-          const pick = same.filter((i) => year === undefined || i.year === year);
-          if (sharedTitle && pick.length > 1) {
+          // ⚠ A YEAR NEVER FILTERS OUT REAL MATCHES. The model can invent a year the user never typed, so it
+          // counts only when it picks exactly one movie whose title is the very title given. A tap on a card
+          // gives that pair ("Runner" and 2019). Anything else is ignored and the title decides.
+          const given = title.trim().toLowerCase();
+          const byYear = year === undefined ? [] : same.filter((i) => i.year === year && i.title.trim().toLowerCase() === given);
+          if (sharedTitle && byYear.length === 1) {
+            yearUsed = year;
+            pool = byYear;
+          } else if (sharedTitle) {
             const opt = (i: Item) => ({ label: `${i.title}${i.year ? ` (${i.year})` : ''}`.slice(0, 40), reply: `Replace the file of the movie ${i.title}${i.year ? ` (${i.year})` : ''}` });
-            const card: Proposal = { action: 'choose', label: `Which "${title.slice(0, 60)}" do you mean?`, options: pick.slice(0, 4).map(opt), confirm: false };
-            return { source: `library: "${title.slice(0, 60)}" matches ${pick.length} movies`, data: { proposal: card, pending: 'Nothing has run. Buttons appear under your reply. Reply in one short line that asks which movie. Do not repeat this note.' } };
+            const card: Proposal = { action: 'choose', label: `Which "${title.slice(0, 60)}" do you mean?`, options: same.slice(0, 4).map(opt), confirm: false };
+            return { source: `library: "${title.slice(0, 60)}" matches ${same.length} movies`, data: { proposal: card, pending: 'Nothing has run. Buttons appear under your reply. Reply in one short line that asks which movie. Do not repeat this note.' } };
           }
         }
-        const pool = action === 'replace' && year !== undefined ? all.filter((i) => i.year === year) : all;
         const r = resolve(pool, title, action === 'replace' ? 'movie' : kind, reply);
-        if ('none' in r) throw new LabToolError(`request_action: "${title.slice(0, 60)}"${year !== undefined ? ` (${year})` : ''} is not in the library, so nothing was changed. Tell the user that in one plain sentence. Do not call choose, and do not name a tool or an error.`);
+        if ('none' in r) throw new LabToolError(`request_action: "${title.slice(0, 60)}" is not in the library, so nothing was changed. Tell the user that in one plain sentence. Do not call choose, and do not name a tool or an error.`);
         if ('card' in r) return { source: `library: "${title.slice(0, 60)}" needs a choice`, data: { proposal: r.card, pending: 'Nothing has run. Buttons appear under your reply. Reply in one short line that asks the question on the card. Do not repeat this note.' } };
         const m = r.item;
         if (action === 'subtitles') {
@@ -141,7 +149,7 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
         if (action === 'replace') {
           if (!tracerr) throw new LabToolError('request_action: tracerr is not configured on this host, so a movie cannot be replaced');
           // The dry run names the file and the release, so the card says what Confirm will delete. A refusal throws here, before any card.
-          const y = sharedTitle ? m.year : undefined;
+          const y = yearUsed;
           let p;
           try {
             p = await previewReplaceViaTracerr(tracerr, m.title, y);
