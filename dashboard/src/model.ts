@@ -339,7 +339,10 @@ export function parseDashboard(raw: unknown): { data: DashboardData; problems: s
   }
   let llm: DashboardData['llm'] = null;
   const lm = o.llm;
-  if (lm !== undefined) {
+  if (isObj(lm) && typeof lm.error === 'string') {
+    problems.push(`the model call table could not be read (${str(lm.error, 120)})`);
+    unread.add('llm');
+  } else if (lm !== undefined) {
     const rows = isObj(lm) && Array.isArray(lm.rows) ? lm.rows : null;
     if (!isObj(lm) || !str(lm.checkedAt) || !rows || num(lm.examined) === null || num(lm.unparsed) === null || rows.some((r) => !isObj(r) || !str(r.at) || !str(r.caller) || num(r.queueMs) === null || num(r.latencyMs) === null || !str(r.result))) {
       problems.push('the model call table was unreadable');

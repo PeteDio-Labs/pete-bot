@@ -8,9 +8,9 @@
  */
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+export const LLM_LIMIT = 200;
 export const LLM_CACHE_MS = 60_000;
 const WINDOW_MS = 24 * 3_600_000;
-const LIMIT = 200;
 const SHOWN = 20;
 const RESULTS = new Set(['ok', 'error', 'timeout', 'budget_blocked', 'queue_full']);
 
@@ -40,7 +40,7 @@ export function parseLoki(body: unknown, now: Date): LlmSection | null {
       }
     }
   }
-  rows.sort((a, b) => b.at.localeCompare(a.at));
+  rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const byResult: Record<string, number> = {};
   for (const r of rows) byResult[r.result] = (byResult[r.result] ?? 0) + 1;
   return { checkedAt: now.toISOString(), examined, unparsed, rows: rows.slice(0, SHOWN), byResult };
@@ -48,7 +48,7 @@ export function parseLoki(body: unknown, now: Date): LlmSection | null {
 
 export async function readLlmCalls(lokiUrl: string, now: Date, fetchFn: Fetch = fetch as Fetch): Promise<{ ok: true; section: LlmSection } | { ok: false; why: string }> {
   const end = now.getTime();
-  const qs = new URLSearchParams({ query: '{job="llm-gateway"}', limit: String(LIMIT), direction: 'backward', start: String((end - WINDOW_MS) * 1e6), end: String(end * 1e6) });
+  const qs = new URLSearchParams({ query: '{job="llm-gateway"}', limit: String(LLM_LIMIT), direction: 'backward', start: String((end - WINDOW_MS) * 1e6), end: String(end * 1e6) });
   try {
     const res = await fetchFn(`${lokiUrl.replace(/\/$/, '')}/loki/api/v1/query_range?${qs}`, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) return { ok: false, why: `Loki answered ${res.status}` };
@@ -59,7 +59,10 @@ export async function readLlmCalls(lokiUrl: string, now: Date, fetchFn: Fetch = 
   }
 }
 
-/** Cached for a minute. Empty `lokiUrl` returns null always, so a deploy without LOKI_URL adds nothing. */
+/**
+ * Cached for a minute. Empty `lokiUrl` returns null always, so a deploy without LOKI_URL adds nothing. With a URL set,
+ * a failed read returns `{ checkedAt, error }`, so the page says the table was not read instead of leaving it out.
+ */
 export function cachedLlmCalls(lokiUrl: string, log: (m: string) => void = () => {}, fetchFn?: Fetch): (now: Date) => Promise<Record<string, unknown> | null> {
   let cached: { at: number; value: Record<string, unknown> | null } | null = null;
   return async (now) => {
@@ -67,7 +70,7 @@ export function cachedLlmCalls(lokiUrl: string, log: (m: string) => void = () =>
     if (cached && now.getTime() - cached.at < LLM_CACHE_MS) return cached.value;
     const r = await readLlmCalls(lokiUrl, now, fetchFn);
     if (!r.ok) log(`llm calls not read: ${r.why}`);
-    cached = { at: now.getTime(), value: r.ok ? (r.section as unknown as Record<string, unknown>) : null };
+    cached = { at: now.getTime(), value: r.ok ? (r.section as unknown as Record<string, unknown>) : { checkedAt: now.toISOString(), error: r.why.slice(0, 120) } };
     return cached.value;
   };
 }

@@ -18,6 +18,21 @@ describe('the model call table', () => {
     expect(r.data.unread).toContain('llm');
     expect(r.problems).toContain('the model call table was unreadable');
   });
+  it('a read error from the lab marks the table unread, never absent', () => {
+    const r = parseDashboard({ ...base, llm: { checkedAt: now, error: 'Loki answered 502' } });
+    expect(r.data.llm).toBeNull();
+    expect(r.data.unread).toContain('llm');
+    expect(r.problems.join(' ')).toContain('Loki answered 502');
+  });
+  it('rows that read but did not parse are unknown, not empty', () => {
+    const html = healthView(parseDashboard({ ...base, llm: { ...llm, rows: [], examined: 4, unparsed: 4, byResult: {} } }).data, Date.parse(now));
+    expect(html).toContain('none could be parsed');
+    expect(html).not.toContain('No model call is on record');
+  });
+  it('stale rows say UNKNOWN, not OK', () => {
+    const html = healthView(parseDashboard({ ...base, llm }).data, Date.parse(now) + 3_600_000);
+    expect(html).toContain('UNKNOWN');
+  });
   it('an absent section stays null and is not a problem', () => {
     const r = parseDashboard(base);
     expect(r.data.llm).toBeNull();

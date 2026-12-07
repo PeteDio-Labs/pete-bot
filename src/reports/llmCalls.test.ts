@@ -42,6 +42,14 @@ describe('readLlmCalls', () => {
     expect(await f(NOW)).toBeNull();
     expect(called).toBe(0);
   });
+  test('a failed read with a URL set is an error marker, never an omitted section', async () => {
+    const f = cachedLlmCalls('http://loki', () => {}, async () => new Response('no', { status: 502 }));
+    expect(await f(NOW)).toEqual({ checkedAt: NOW.toISOString(), error: 'Loki answered 502' });
+  });
+  test('rows sort by time, not by string', () => {
+    const s = parseLoki(loki([line({ at: '2026-12-07T10:00:00.500Z' }), line({ at: '2026-12-07T10:00:00Z' }), line({ at: '2026-12-07T05:30:00-05:00' })]), NOW)!;
+    expect(s.rows.map((r) => r.at)).toEqual(['2026-12-07T05:30:00-05:00', '2026-12-07T10:00:00.500Z', '2026-12-07T10:00:00Z']);
+  });
   test('the answer is cached for a minute', async () => {
     let called = 0;
     const f = cachedLlmCalls('http://loki', () => {}, async () => { called++; return Response.json(loki([line({})])); });
