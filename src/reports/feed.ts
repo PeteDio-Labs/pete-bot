@@ -58,6 +58,8 @@ export interface FeedInput {
   staging?: Record<string, unknown> | null;
   /** The newest backup copy per guest from lab-agent. Null when it was not read, and then the feed carries no `backups`. */
   backups?: Record<string, unknown> | null;
+  /** The model call table from llm-gateway. Null when it was not read, and then the feed carries no `llm`. */
+  llm?: Record<string, unknown> | null;
   /** From the ledger: alerts per day, CVE days and uptime cells. Null when nothing was observed. */
   history?: Record<string, unknown> | null;
   /** From the ledger: counts of the incidents it saw. */
@@ -66,7 +68,7 @@ export interface FeedInput {
   week?: WeekRecord | null;
 }
 
-export function buildDashboardFeed({ hub, batches, now, services, sites, keys, staging, week, backups, history, triage }: FeedInput): Record<string, unknown> {
+export function buildDashboardFeed({ hub, batches, now, services, sites, keys, staging, week, backups, llm, history, triage }: FeedInput): Record<string, unknown> {
   const alerts: Record<string, unknown>[] = [];
   const needs: Record<string, unknown>[] = [];
   for (const b of batches) {
@@ -131,6 +133,7 @@ export function buildDashboardFeed({ hub, batches, now, services, sites, keys, s
     ...(keys ? { keys: { at: keys.at, read: keys.list.read, unparsed: keys.list.unparsed, rows: keys.list.rows.map((r) => ({ name: r.name, owner: r.owner, hasToken: r.hasToken, version: r.version, expires: r.expires, daysLeft: r.daysLeft, expired: r.expired, renewSoon: r.renewSoon, inCallers: r.inCallers })) } } : {}),
     ...(shipped ? { shipped } : {}),
     ...(backups ? { backups } : {}),
+    ...(llm ? { llm } : {}),
     ...(history ? { history } : {}),
     ...(triage ? { triage } : {}),
     ...(staging ? { staging } : {}),

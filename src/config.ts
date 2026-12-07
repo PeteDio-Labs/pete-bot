@@ -75,6 +75,8 @@ interface Config {
    * answer. lab-agent runs the model loop and holds the read credentials; pete-bot gives it
    * none of its own. An empty token leaves /lab answering "not configured".
    */
+  /** Loki's base URL, read for the dashboard's model call table. Empty leaves that table out. */
+  lokiUrl: string;
   lab: {
     url: string;
     token: string;
@@ -167,6 +169,7 @@ export const config: Config = {
     workflow: getEnvVar('KEYS_WORKFLOW', 'keys.yml'),
     admins: getEnvVar('KEYS_ADMIN_EMAILS', '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
   },
+  lokiUrl: getEnvVar('LOKI_URL', ''),
   lab: {
     url: getEnvVar('LAB_AGENT_URL', 'http://127.0.0.1:3016'),
     token: getEnvVar('LAB_ASK_TOKEN', ''),

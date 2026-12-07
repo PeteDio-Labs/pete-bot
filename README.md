@@ -436,6 +436,7 @@ holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at lab-agent's startup
 | `UPDATES_WORKFLOW` | No | `media-updates.yml` | The workflow `/update` dispatches |
 | `GITHUB_KEYS_TOKEN` | No | — | Token the dashboard's Secrets API dispatches `keys.yml` with. Fine-grained, limited to `PeteDio-Labs/petedio-iac`, Actions read and write. With `KEYS_ADMIN_EMAILS`, it turns `/api/keys` on; either one empty leaves it answering 404 |
 | `KEYS_ADMIN_EMAILS` | No | — | Comma-separated emails allowed to use `/api/keys`. They must also pass the dashboard's Access check |
+| `LOKI_URL` | No | — | Loki base URL. With it, the dashboard feed carries an `llm` section read from `{job="llm-gateway"}` (the last 24 hours, cached for a minute), and the Health tab lists the newest model calls. Empty leaves the table out. The records hold lengths and hashes, never text |
 | `KEYS_REPO`, `KEYS_WORKFLOW` | No | `PeteDio-Labs/petedio-iac`, `keys.yml` | The workflow the Secrets API dispatches |
 | `UPDATES_FIND_TIMEOUT_MS` | No | `90000` | How long a dispatched run may take to appear |
 | `UPDATES_RUN_TIMEOUT_MS` | No | `1800000` | How long `/update` follows a run |

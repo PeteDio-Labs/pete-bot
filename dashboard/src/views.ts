@@ -161,6 +161,7 @@ export function attention(d: DashboardData, now: number): Attention[] {
   if (!d.cve || !cveIsFresh(d, now)) out.push({ state: 'unknown', kind: 'UNREAD', title: d.cve ? 'The CVE report is out of date' : 'The CVE report was not read', why: d.cve ? `The last run was ${ageText(d.cve.checkedAt, now)}.` : 'The feed carried no CVE report.', tab: 'health' });
   else if (!d.cve.kevChecked) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The exploited-vulnerability list was not read', why: 'So no finding is marked as exploited.', tab: 'health' });
   else if (!cveComplete(d.cve)) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The CVE run did not examine everything', why: d.cve.gaps.length ? `${d.cve.gaps.join('; ')}.` : 'It read no host or no package.', tab: 'health' });
+  if (d.unread.includes('llm')) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The model call table was unreadable', why: 'The feed carried one, and it did not parse.', tab: 'health' });
   if (d.unread.includes('backups')) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The backup report was unreadable', why: 'The feed carried one, and it did not parse.', tab: 'health' });
   else if (d.backups && !backupsFresh(d, now)) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The backup report is out of date', why: `It was last read ${ageText(d.backups.checkedAt, now)}.`, tab: 'health' });
   if (!d.plane) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The Plane board was not read', why: 'So it is unknown what waits on you.', tab: 'work' });
@@ -421,6 +422,13 @@ export function healthBlocks(d: DashboardData, now: number): string[] {
     const rows = [...b.guests].sort((x, y) => rank[backupState(x, now)] - rank[backupState(y, now)]).map((g) => row({ leadTone: backupsFresh(d, now) ? ({ ok: 'blue', warn: 'yellow', down: 'red' } as const)[backupState(g, now)] : 'mist', lead: backupsFresh(d, now) ? word[backupState(g, now)] : 'UNKNOWN', title: g.guest, sub: g.detail || (!backupsFresh(d, now) ? 'The backup report is out of date, so this record may have changed.' : g.lastGood ? `Last good run ${ageText(g.lastGood, now)}.` : 'No good run is on record.'), aside: g.lastGood ? ageText(g.lastGood, now) : 'no good run', dot: backupsFresh(d, now) ? ({ ok: undefined, warn: 'yellow', down: 'red' } as const)[backupState(g, now)] : 'mist' }));
     blocks.push(section(num(), 'Last good backup per guest', list(rows, { label: 'Last good backup per guest' })));
   }
+  const L = d.llm;
+  if (L) {
+    const secs = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
+    const fresh = isFresh(now - Date.parse(L.checkedAt), STALE_MS * 2);
+    const rows = L.rows.map((r) => row({ leadTone: !fresh ? 'mist' : r.result === 'ok' ? 'blue' : 'red', lead: r.result === 'ok' ? 'OK' : r.result.replace(/_/g, ' ').toUpperCase(), title: r.caller, sub: `Waited ${secs(r.queueMs)}, ran ${secs(r.latencyMs)}.`, aside: ageText(r.at, now), dot: r.result === 'ok' ? undefined : 'red' }));
+    blocks.push(section(num(), 'Model calls, newest first', rows.length ? list(rows, { label: 'Recent model calls' }) : readout('No model call is on record in the last 24 hours.')));
+  }
   const c = d.cve;
   if (c && c.findings.length) {
     const short = { critical: 'CRIT', high: 'HIGH', medium: 'MED', low: 'LOW' } as const;
@@ -443,7 +451,7 @@ export function healthBlocks(d: DashboardData, now: number): string[] {
   const gaps = c && c.gaps.length ? ` The CVE run could not examine: ${c.gaps.join('; ')}.` : '';
   const kevNote = c && !c.kevChecked ? ' The exploited-vulnerability list was not read, so no finding is marked as exploited.' : '';
   const capNote = c && c.exploited !== null && c.exploited > c.findings.filter((f) => f.kev).length ? ` The list shows ${plural(c.findings.length, 'finding')}. The run found ${c.exploited} exploited in all, so the list is capped.` : '';
-  blocks.push(readout(`${b ? `Read ${plural(b.guests.length, 'backup record')}, ${ageText(b.checkedAt, now)}.` : 'The feed carried no backup report.'} ${c ? `Read ${c.packages} package versions on ${plural(c.hosts, 'host')} against ${plural(c.advisories, 'advisory', 'advisories')}, ${ageText(c.checkedAt, now)}.${c.notChecked.length ? ` Not checked: ${c.notChecked.join(', ')}.` : ''}${gaps}${kevNote}${capNote}` : 'The CVE report was not read.'} ${notRead}`));
+  blocks.push(readout(`${L ? `Read ${plural(L.examined, 'model call record')} from the gateway log, ${L.unparsed ? `${L.unparsed} unreadable, ` : ''}${ageText(L.checkedAt, now)}. Calls store lengths and hashes, never text.` : 'The feed carried no model call table.'} ${b ? `Read ${plural(b.guests.length, 'backup record')}, ${ageText(b.checkedAt, now)}.` : 'The feed carried no backup report.'} ${c ? `Read ${c.packages} package versions on ${plural(c.hosts, 'host')} against ${plural(c.advisories, 'advisory', 'advisories')}, ${ageText(c.checkedAt, now)}.${c.notChecked.length ? ` Not checked: ${c.notChecked.join(', ')}.` : ''}${gaps}${kevNote}${capNote}` : 'The CVE report was not read.'} ${notRead}`));
   return blocks;
 }
 export const healthView = (d: DashboardData, now: number): string => healthBlocks(d, now).join('');
