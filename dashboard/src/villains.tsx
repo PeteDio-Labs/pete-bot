@@ -41,11 +41,20 @@ export function Villains() {
         <div class="dash-actions"><Html html={off('Start the strike', `${PREVIEW} A live start waits for your tap on GitHub, under Review deployments.`, 'villain-start', 'danger')} /></div>
       </div>
       <div class="dash-section">
-        <Html html={section('04', 'Watch the strike and the undo timer', list([
-          row({ lead: 'strike', title: 'Not started', sub: 'Shows the victim, the fault and the time it ran.' }),
-          row({ lead: 'timer', title: 'Not armed', sub: 'A timer on the node puts the decoy back after 15 minutes, even if the runner dies.' }),
-        ], { label: 'Strike progress' }))} />
-        <div class="dash-actions"><Html html={off('Undo now', `${PREVIEW} Undo puts every decoy back and cancels the timers.`, 'villain-undo')} /></div>
+        <Html html={section('04', 'Watch the strike, step by step', list([
+          row({ lead: 'step 1', title: 'Arm the decoys', aside: 'not started', sub: 'Cancel here changes nothing, because nothing has run yet.' }),
+          row({ lead: 'step 2', title: 'Strike', aside: 'not started', sub: 'Shows the victim, the fault and the time it ran. Cancel stops the run before its next action and does not undo a fault already made.' }),
+          row({ lead: 'step 3', title: 'Recover', aside: 'not armed', sub: 'A timer on the node puts the decoy back after 15 minutes, even if the runner dies. After a cancel, you run Undo now.' }),
+        ], { label: 'Strike steps' }))} />
+        <div class="dash-actions">
+          <Html html={off('Cancel run', `${PREVIEW} Cancel stops the workflow. It does not undo what the strike already changed.`, 'villain-cancel')} />
+          <Html html={off('Undo now', `${PREVIEW} Undo puts every decoy back and cancels the timers.`, 'villain-undo')} />
+        </div>
+      </div>
+      <div class="dash-section">
+        <Html html={section('04b', 'Kill switch', '')} />
+        <p>The kill switch sets the striker's extra variable. The striker reads it at its next check, so it stops soon, not at once. The page will read the variable back and say whether the striker has seen it.</p>
+        <div class="dash-actions"><Html html={off('Set the kill switch', `${PREVIEW} A live press asks you to type KILL first.`, 'villain-kill', 'danger')} /></div>
       </div>
       <div class="dash-section">
         <Html html={section('05', 'Scorecard', list([statusRow({ state: 'unknown', lead: 'Detected', title: 'Not read', sub: 'Seconds from the strike to Uptime Kuma seeing the decoy down.' }), statusRow({ state: 'unknown', lead: 'Recovered', title: 'Not read', sub: 'Seconds from the undo to Kuma seeing it up.' }), statusRow({ state: 'unknown', lead: 'Alert', title: 'Not read', sub: 'Whether the alert reached Discord. You say so; nothing reads it.' })], { label: 'Scorecard' }))} />
