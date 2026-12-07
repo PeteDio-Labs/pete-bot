@@ -29,6 +29,7 @@ import { openReportDb } from './db.js';
 import { config } from '../config.js';
 import { cachedStaging } from '../failover/staging.js';
 import { cachedBackups } from '../failover/backups.js';
+import { cachedLlmCalls } from './llmCalls.js';
 import { cachedServices } from '../failover/services.js';
 import { Ledger } from './ledger.js';
 import { activeBatches } from '../server/alertStore.js';
@@ -181,7 +182,7 @@ async function startWeekly(s: ReportSettings, env: WeeklyEnv & BackupEnv & Repor
     const keys = keysDeps(keysCache);
     const verifier = new AccessVerifier({ teamDomain: w.teamDomain, aud: w.aud, emails: w.emails, agents: w.agents });
     await listenDashboard(
-      createDashboardApp({ store, hub, summarize, verify: (jwt) => verifier.verify(jwt), runner: weeklyRunner, keys, keysCache, staging: cachedStaging(config.lab.url, config.lab.token), backups: cachedBackups(config.lab.url, config.lab.token, (m) => logger.warn(`[Backups] ${m}`)), ledger, log: (m) => logger.warn(`[Weekly] ${m}`) }),
+      createDashboardApp({ store, hub, summarize, verify: (jwt) => verifier.verify(jwt), runner: weeklyRunner, keys, keysCache, staging: cachedStaging(config.lab.url, config.lab.token), backups: cachedBackups(config.lab.url, config.lab.token, (m) => logger.warn(`[Backups] ${m}`)), llm: cachedLlmCalls(config.lokiUrl, (m) => logger.warn(`[Llm] ${m}`)), ledger, log: (m) => logger.warn(`[Weekly] ${m}`) }),
       w.host,
       w.port,
     );

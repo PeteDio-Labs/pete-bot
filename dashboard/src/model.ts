@@ -83,6 +83,8 @@ export interface PlaneDetail {
 /** One guest's backup record. `lastGood` is null when no good run is on record. */
 export interface BackupRow { guest: string; lastGood: string | null; detail: string }
 /** A backup is nightly: late after 36 hours, and wrong after 72 hours or with no good run on record. */
+export interface LlmRow { at: string; caller: string; queueMs: number; latencyMs: number; result: string }
+
 export const BACKUP_LATE_MS = 36 * 3_600_000;
 export const BACKUP_DOWN_MS = 72 * 3_600_000;
 export function backupState(b: BackupRow, now: number): 'ok' | 'warn' | 'down' {
@@ -101,6 +103,8 @@ export interface DashboardData {
   staging: StagingClock | null;
   /** The last good backup per guest. Null when the feed carried no backup report or it did not parse. */
   backups: { checkedAt: string; guests: BackupRow[] } | null;
+  /** The model call table (llm-gateway through Loki). Null when the feed carried none or it did not parse. `examined` counts log lines read, `unparsed` the ones that did not parse. */
+  llm: { checkedAt: string; examined: number; unparsed: number; rows: LlmRow[]; byResult: Record<string, number> } | null;
   history: { alerts: DayAlerts[]; cve: DayCve[]; drills: Drill[]; uptime: Record<string, UptimeCell[]> } | null;
   generatedAt: string;
   source: string;
@@ -118,7 +122,7 @@ export interface DashboardData {
   /** The newest weekly PR report. Null when the feed carried none or it did not parse. */
   shipped: { week: string; generatedAt: string; total: number; openNow: number; reposRead: number; reposTotal: number; unread: string[]; /** Repos whose read stopped inside the week: the total is then a lower bound. */ capped: string[]; repos: { repo: string; count: number }[]; prs: { repo: string; number: number; title: string; author: string }[]; summary: string } | null;
   /** Live sections the feed did not carry or carried stale. Their tiles read `unknown`, never a zero. */
-  unread: ('needs' | 'alerts' | 'backups')[];
+  unread: ('needs' | 'alerts' | 'backups' | 'llm')[];
   /** Service rows the parser dropped. Probe totals then cover fewer services than the feed listed. */
   droppedServices: number;
 }
@@ -253,7 +257,7 @@ export function parseDashboard(raw: unknown): { data: DashboardData; problems: s
     problems.push(`${k} is missing or not a list`);
     return [];
   };
-  const unread = new Set<'needs' | 'alerts' | 'backups'>((['needs', 'alerts'] as const).filter((k) => !Array.isArray(o[k])));
+  const unread = new Set<'needs' | 'alerts' | 'backups' | 'llm'>((['needs', 'alerts'] as const).filter((k) => !Array.isArray(o[k])));
   const needs: Needs[] = [];
   for (const n of arr('needs')) if (isObj(n) && str(n.id) && str(n.title) && str(n.step)) needs.push({ id: str(n.id, 80), title: str(n.title, 160), why: str(n.why), step: str(n.step), since: str(n.since, 40) });
   else {
@@ -333,6 +337,22 @@ export function parseDashboard(raw: unknown): { data: DashboardData; problems: s
       unread.add('backups');
     } else backups = { checkedAt: str(bk.checkedAt, 40), guests: rows.slice(0, 60).map((g) => { const r = g as Record<string, unknown>; return { guest: str(r.guest, 60), lastGood: str(r.lastGood, 40) || null, detail: str(r.detail, 160) }; }) };
   }
+  let llm: DashboardData['llm'] = null;
+  const lm = o.llm;
+  if (isObj(lm) && typeof lm.error === 'string') {
+    problems.push(`the model call table could not be read (${str(lm.error, 120)})`);
+    unread.add('llm');
+  } else if (lm !== undefined) {
+    const rows = isObj(lm) && Array.isArray(lm.rows) ? lm.rows : null;
+    if (!isObj(lm) || !str(lm.checkedAt) || !rows || num(lm.examined) === null || num(lm.unparsed) === null || rows.some((r) => !isObj(r) || !str(r.at) || !str(r.caller) || num(r.queueMs) === null || num(r.latencyMs) === null || !str(r.result))) {
+      problems.push('the model call table was unreadable');
+      unread.add('llm');
+    } else {
+      const by: Record<string, number> = {};
+      if (isObj(lm.byResult)) for (const [k, v] of Object.entries(lm.byResult)) if (num(v) !== null) by[k.slice(0, 20)] = num(v) as number;
+      llm = { checkedAt: str(lm.checkedAt, 40), examined: num(lm.examined) as number, unparsed: num(lm.unparsed) as number, byResult: by, rows: rows.slice(0, 50).map((r) => { const x = r as Record<string, unknown>; return { at: str(x.at, 40), caller: str(x.caller, 40), queueMs: num(x.queueMs) as number, latencyMs: num(x.latencyMs) as number, result: str(x.result, 20) }; }) };
+    }
+  }
   let keysSec: DashboardData['keys'] = null;
   const ks = o.keys;
   if (ks !== undefined) {
@@ -375,5 +395,5 @@ export function parseDashboard(raw: unknown): { data: DashboardData; problems: s
       };
     }
   }
-  return { data: { staging, shipped, keys: keysSec, backups, history, generatedAt: str(o.generatedAt, 40), source: str(o.source, 40) || 'unknown', triage, needs, alerts, cve, services, sites, plane, unread: [...unread], droppedServices: droppedServices + (num(o.droppedServices) ?? 0) }, problems };
+  return { data: { staging, shipped, keys: keysSec, backups, llm, history, generatedAt: str(o.generatedAt, 40), source: str(o.source, 40) || 'unknown', triage, needs, alerts, cve, services, sites, plane, unread: [...unread], droppedServices: droppedServices + (num(o.droppedServices) ?? 0) }, problems };
 }

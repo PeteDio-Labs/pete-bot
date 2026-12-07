@@ -39,6 +39,8 @@ export interface DashboardDeps {
   sites?: (now: Date) => Promise<unknown[]>;
   /** The newest backup copy per guest. Absent or null, the feed has no `backups` section. */
   backups?: (now: Date) => Promise<Record<string, unknown> | null>;
+  /** The model call table (llm-gateway, through Loki). Absent or null, the feed has no `llm` section. */
+  llm?: (now: Date) => Promise<Record<string, unknown> | null>;
   /** What the sampler recorded. Absent, the feed has no `history` or `triage`. */
   ledger?: Ledger;
   /** The staging clock (lab-agent). Absent, the feed carries no staging section. */
@@ -207,7 +209,7 @@ export function createDashboardApp(d: DashboardDeps): Express {
       // The key list goes only to a person /api/keys would also serve: the feed passes the general Access check, the keys API the admin list.
       const who = (res.locals.email as string | undefined)?.toLowerCase();
       const keys = who && d.keys?.admins.includes(who) ? (d.keysCache?.get() ?? null) : null;
-      res.json(buildDashboardFeed({ hub: d.hub ?? null, batches: activeBatches(), now, services: await (d.services ?? cachedServices)(now), sites: await (d.sites ?? cachedSites)(now), staging: d.staging ? await d.staging(now) : null, week: newestWeek(d.store), keys, backups: d.backups ? await d.backups(now) : null, history: d.ledger?.history(now, d.hub ?? null) ?? null, triage: d.ledger ? d.ledger.triage(now) : null }));
+      res.json(buildDashboardFeed({ hub: d.hub ?? null, batches: activeBatches(), now, services: await (d.services ?? cachedServices)(now), sites: await (d.sites ?? cachedSites)(now), staging: d.staging ? await d.staging(now) : null, week: newestWeek(d.store), keys, backups: d.backups ? await d.backups(now) : null, llm: d.llm ? await d.llm(now) : null, history: d.ledger?.history(now, d.hub ?? null) ?? null, triage: d.ledger ? d.ledger.triage(now) : null }));
     } catch (err) {
       res.status(500).json({ error: `cannot build the feed: ${(err as Error).message.slice(0, 120)}` });
     }
