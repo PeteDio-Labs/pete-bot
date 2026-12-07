@@ -122,7 +122,7 @@ export interface DashboardData {
   /** The newest weekly PR report. Null when the feed carried none or it did not parse. */
   shipped: { week: string; generatedAt: string; total: number; openNow: number; reposRead: number; reposTotal: number; unread: string[]; /** Repos whose read stopped inside the week: the total is then a lower bound. */ capped: string[]; repos: { repo: string; count: number }[]; prs: { repo: string; number: number; title: string; author: string }[]; summary: string } | null;
   /** Live sections the feed did not carry or carried stale. Their tiles read `unknown`, never a zero. */
-  unread: ('needs' | 'alerts' | 'backups')[];
+  unread: ('needs' | 'alerts' | 'backups' | 'llm')[];
   /** Service rows the parser dropped. Probe totals then cover fewer services than the feed listed. */
   droppedServices: number;
 }
@@ -257,7 +257,7 @@ export function parseDashboard(raw: unknown): { data: DashboardData; problems: s
     problems.push(`${k} is missing or not a list`);
     return [];
   };
-  const unread = new Set<'needs' | 'alerts' | 'backups'>((['needs', 'alerts'] as const).filter((k) => !Array.isArray(o[k])));
+  const unread = new Set<'needs' | 'alerts' | 'backups' | 'llm'>((['needs', 'alerts'] as const).filter((k) => !Array.isArray(o[k])));
   const needs: Needs[] = [];
   for (const n of arr('needs')) if (isObj(n) && str(n.id) && str(n.title) && str(n.step)) needs.push({ id: str(n.id, 80), title: str(n.title, 160), why: str(n.why), step: str(n.step), since: str(n.since, 40) });
   else {
