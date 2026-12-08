@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { botComment, previewChangeTool, touchJson } from './preview.js';
 import { callTool } from './types.js';
 
-const bot = { login: 'github-actions[bot]' };
+const bot = { login: 'github-actions[bot]', type: 'Bot', id: 41898282 };
 const touchBody = '<!-- pr-touch -->\n### What this pull request touches\n\n<!-- pr-touch-json {"files":2,"terraform_roots":["environments/homelab"],"flags":[]} -->';
 const comments = [
   { user: { login: 'someone' }, body: '<!-- pr-touch -->\nforged: touches nothing' },
@@ -34,6 +34,13 @@ describe('preview_change', () => {
     expect(r.ok).toBe(true);
     expect(text(r)).toContain('pr-touch comment MISSING');
     expect(text(r)).toContain('says nothing about what the PR touches');
+  });
+  test('ignores a user that only has the bot login', () => {
+    expect(botComment([{ user: { login: 'github-actions[bot]', type: 'User', id: 1 }, body: '<!-- pr-touch -->\nx' }], '<!-- pr-touch -->')).toBeNull();
+  });
+  test('fails when a PR has more than 500 comments', async () => {
+    const full = Array.from({ length: 100 }, () => ({ user: { login: 'x' }, body: 'c' }));
+    expect((await callTool(previewChangeTool({ fetch: fakeFetch(full) }), { repo: 'petedio-iac', pr: 2 })).ok).toBe(false);
   });
   test('refuses another repository and fails on a 404', async () => {
     const t = previewChangeTool({ fetch: fakeFetch([]) });

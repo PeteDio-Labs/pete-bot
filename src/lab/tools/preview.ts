@@ -11,6 +11,8 @@
  * ⚠ ONLY github-actions[bot] COMMENTS COUNT. Anyone can comment on a public repo, so a comment
  * from another login is ignored, and a missing marker is reported as missing, never as "touches
  * nothing".
+ * ⚠ A workflow in the same repository can also post as that bot, so a PR author with push access can forge a
+ * comment. The read is for a thread's planning. It does not replace the plan on merge.
  * ⚠ TWO PUBLIC REPOSITORIES ONLY, read without a credential.
  */
 import { z } from 'zod';
@@ -19,6 +21,8 @@ import { capText, fetchWithTimeout, LabToolError, type LabTool } from './types.j
 export const PREVIEW_REPOS = ['petedio-iac', 'petedio-media-iac'] as const;
 const OWNER = 'PeteDio-Labs';
 const BOT = 'github-actions[bot]';
+/** GitHub's id for the github-actions app's bot user. */
+const BOT_ID = 41898282;
 
 export interface PreviewConfig {
   timeoutMs?: number;
@@ -26,7 +30,7 @@ export interface PreviewConfig {
 }
 
 interface Comment {
-  user?: { login?: string };
+  user?: { login?: string; type?: string; id?: number };
   body?: string;
   updated_at?: string;
 }
@@ -38,7 +42,7 @@ const input = z.object({
 
 /** The bot's latest comment that starts with the marker, or null. Exported for tests. */
 export function botComment(comments: Comment[], mark: string): string | null {
-  const hits = comments.filter((c) => c.user?.login === BOT && typeof c.body === 'string' && c.body.startsWith(mark));
+  const hits = comments.filter((c) => c.user?.login === BOT && c.user.type === 'Bot' && c.user.id === BOT_ID && typeof c.body === 'string' && c.body.startsWith(mark));
   return hits.length ? hits[hits.length - 1]!.body! : null;
 }
 
@@ -75,6 +79,7 @@ export function previewChangeTool(cfg: PreviewConfig = {}): LabTool<typeof input
         const batch = (await res.json()) as Comment[];
         comments.push(...batch);
         if (batch.length < 100) break;
+        if (page === 5) throw new LabToolError(`${repo}#${pr} has more than 500 comments: read the pull request on GitHub, because this tool would miss the newest`);
       }
       const touch = botComment(comments, '<!-- pr-touch -->');
       const plan = botComment(comments, '<!-- terraform-plan-comment -->');
