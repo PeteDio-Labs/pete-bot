@@ -34,6 +34,7 @@ export interface LokiConfig {
 
 const HOST = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const UNIT = /^[A-Za-z0-9@._-]{1,60}$/;
+const LABEL = /^[a-z][a-z0-9_-]{0,29}$/;
 export const REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
 
 /** A string safe inside a LogQL double-quoted literal: printable ASCII, no quote or backslash tricks. */
@@ -48,6 +49,9 @@ export interface Line {
   unit?: string;
   level?: string;
   job?: string;
+  stack?: string;
+  app?: string;
+  event?: string;
   line: string;
 }
 
@@ -79,7 +83,7 @@ export async function queryRange(
   for (const s of body.data.result) {
     for (const [ts, text] of s.values ?? []) {
       if (!/^\d{19}$/.test(String(ts))) throw new LabToolError('Loki returned a line with a timestamp that is not 19 digits');
-      lines.push({ ts, host: s.stream?.host, unit: s.stream?.unit, level: s.stream?.level, job: s.stream?.job, line: redact(String(text)).slice(0, LOKI_LINE_CHARS) });
+      lines.push({ ts, host: s.stream?.host, unit: s.stream?.unit, level: s.stream?.level, job: s.stream?.job, stack: s.stream?.stack, app: s.stream?.app, event: s.stream?.event, line: redact(String(text)).slice(0, LOKI_LINE_CHARS) });
     }
   }
   lines.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
@@ -98,13 +102,16 @@ export function fit(lines: Line[]): { kept: ReturnType<typeof shape>[]; dropped:
   return { kept: all.slice(from), dropped: from };
 }
 
-const shape = (l: Line) => ({ at: new Date(Number(BigInt(l.ts) / 1_000_000n)).toISOString(), host: l.host, unit: l.unit, level: l.level, job: l.job, line: l.line });
+const shape = (l: Line) => ({ at: new Date(Number(BigInt(l.ts) / 1_000_000n)).toISOString(), host: l.host, unit: l.unit, level: l.level, job: l.job, stack: l.stack, app: l.app, event: l.event, line: l.line });
 
 export function queryLogsTool(cfg: LokiConfig): LabTool {
   const input = z.strictObject({
     host: z.string().regex(HOST, 'a host label such as media-dash-237').optional().describe('Host label, such as media-dash-237'),
     unit: z.string().regex(UNIT, 'a systemd unit such as pete-bot.service').optional().describe('systemd unit, such as pete-bot.service or llm-gateway.service'),
-    level: z.enum(['emerg', 'alert', 'crit', 'err', 'warning', 'notice', 'info', 'debug']).optional().describe('Journal priority label'),
+    stack: z.string().regex(LABEL, 'a stack label such as media').optional().describe('Group label: media covers the arr apps, qBittorrent, Plex, Seerr, Bazarr and tracerr'),
+    app: z.string().regex(LABEL, 'an app label such as sonarr').optional().describe('App inside a stack, such as sonarr, radarr, prowlarr, qbittorrent, plex, bazarr, seerr or tracerr'),
+    event: z.enum(['audit']).optional().describe('audit: tracerr write actions (who changed what)'),
+    level: z.enum(['emerg', 'alert', 'crit', 'err', 'error', 'warning', 'notice', 'info', 'debug']).optional().describe('Level label: journal priorities, plus error from app log files'),
     text: z.string().min(2).max(100).regex(PRINTABLE, 'printable ASCII only').optional().describe('Lines must contain this text exactly'),
     request_id: z.string().regex(REQUEST_ID, 'a request ID such as 3f9a1c0b7d2e4a55').optional().describe('Lines for one request ID'),
     since_minutes: z.number().int().min(1).max(LOKI_MAX_MINUTES).optional().describe('How far back, default 30, at most 360'),
@@ -114,15 +121,18 @@ export function queryLogsTool(cfg: LokiConfig): LabTool {
     name: 'query_logs',
     description:
       'Read recent log lines from Loki for one host, unit, level, text or request ID. Newest lines up to the limit (the oldest are dropped first if the result is too large), shown oldest first, cut to 400 characters and redacted. ' +
-      'Give at least one of host, unit, text or request_id. Most hosts ship only warnings and above plus paging units, so an empty result does not prove nothing happened: read `source` for what was examined.',
+      'Give at least one of host, unit, stack, app, event, text or request_id. Media apps carry stack=media and app=<name>; tracerr write actions carry event=audit. Most hosts ship only warnings and above plus paging units, so an empty result does not prove nothing happened: read `source` for what was examined.',
     input,
     async run(i: z.infer<typeof input>) {
-      if (!i.host && !i.unit && !i.text && !i.request_id) throw new LabToolError('give at least one of host, unit, text or request_id');
+      if (!i.host && !i.unit && !i.stack && !i.app && !i.event && !i.text && !i.request_id) throw new LabToolError('give at least one of host, unit, stack, app, event, text or request_id');
       // Loki matches the raw line, so a text that looks like a credential would let a caller guess one a character at a time.
       if (i.text && redact(i.text) !== i.text) throw new LabToolError('text looks like a credential; search for the surrounding words instead');
       const sel = ['job=~".+"'];
       if (i.host) sel.push(`host="${i.host}"`);
       if (i.unit) sel.push(`unit="${literal(i.unit)}"`);
+      if (i.stack) sel.push(`stack="${i.stack}"`);
+      if (i.app) sel.push(`app="${i.app}"`);
+      if (i.event) sel.push(`event="${i.event}"`);
       if (i.level) sel.push(`level="${i.level}"`);
       let logql = `{${sel.join(', ')}}`;
       if (i.text) logql += ` |= "${literal(i.text)}"`;

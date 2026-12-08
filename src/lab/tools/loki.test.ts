@@ -8,6 +8,20 @@ const reply = (result: unknown[], status = 200) => new Response(JSON.stringify({
 const cfgWith = (f: unknown) => ({ baseUrl: 'http://loki:3100', fetch: f as typeof fetch, now: () => NOW });
 const urlOf = (f: ReturnType<typeof mock>) => new URL(String((f.mock.calls[0] as unknown as [string])[0]));
 
+describe('query_logs stack and app', () => {
+  it('selects the media group, one app and the audit events, and returns the labels', async () => {
+    const f = mock(async () => reply([{ stream: { stack: 'media', app: 'tracerr', event: 'audit', level: 'info', job: 'journald', host: 'media-dash-237' }, values: [[ns(NOW - 1000), 'WRITE search_missing caller=lab-agent']] }]));
+    const t = queryLogsTool(cfgWith(f));
+    const res = (await t.run(t.input.parse({ stack: 'media', app: 'tracerr', event: 'audit', level: 'error' }))) as { data: { lines: { app: string; stack: string; event: string }[] } };
+    expect(urlOf(f).searchParams.get('query')).toBe('{job=~".+", stack="media", app="tracerr", event="audit", level="error"}');
+    expect(res.data.lines[0]).toMatchObject({ stack: 'media', app: 'tracerr', event: 'audit' });
+  });
+  it('refuses a stack or app that could carry LogQL, and an event other than audit', () => {
+    const t = queryLogsTool(cfgWith(mock(async () => reply([]))));
+    for (const bad of [{ stack: 'media"}' }, { app: 'A b' }, { app: '1x' }, { event: 'deploy' }]) expect(() => t.input.parse(bad)).toThrow();
+  });
+});
+
 describe('query_logs', () => {
   it('builds the selector itself, sorts oldest first, redacts and cuts lines', async () => {
     const f = mock(async () =>
