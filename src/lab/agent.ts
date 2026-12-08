@@ -25,6 +25,7 @@
  * WHY NO SDK. The loop keeps the Messages shape, and ollama.ts translates it. One POST and
  * four response fields need only native fetch, so the dependency list stays as it is.
  */
+import { knownFixesBlock } from './knownFixes.js';
 import { callTool, type LabTool } from './tools/index.js';
 import { toolDefinitions } from './tools/index.js';
 import { PROPOSE_TOOL, type Proposal } from './tools/propose.js';
@@ -48,7 +49,9 @@ Rules:
 - To name PET items, call get_plane_item once with every key you found, never one call per key.
 - Name your sources: the VMID, the vault note, the commit and the PET key.
 - When a tool returns an error, say which read failed and why. Never treat a failed read as "nothing found".
-- Answer in at most 8 short lines, for a phone screen. No preamble.`;
+- Answer in at most 8 short lines, for a phone screen. No preamble.
+
+${knownFixesBlock()}`;
 
 /**
  * The media assistant's prompt (PET-869). The same loop and limits as /lab, a different
