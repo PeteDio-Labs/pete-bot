@@ -22,8 +22,9 @@ import express, { type Express, type Request, type Response, type NextFunction }
 import type { Server } from 'node:http';
 import type { Client } from 'discord.js';
 import { config } from '../config.js';
-import { logger } from '../utils/index.js';
+import { logger, requestIdMiddleware } from '../utils/index.js';
 import { createAlertHandler } from './routes/alert.js';
+import { triagerFromEnv } from './triage.js';
 import { createNotifyHandler } from './routes/notify.js';
 import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
@@ -40,6 +41,9 @@ function reportsDmOn(): boolean {
 
 export function createApp(client: Client): Express {
   const app = express();
+
+  // Accept or make an X-Request-ID before anything logs.
+  app.use(requestIdMiddleware);
 
   app.use(
     express.json({
@@ -75,7 +79,7 @@ export function createApp(client: Client): Express {
   // route it posts to. The handler checks a bearer token itself. Keep it off the
   // `hmac` chain deliberately; do not "fix" this by adding hmac and wondering why
   // Kuma 401s.
-  app.post('/v1/alert', createAlertHandler(client));
+  app.post('/v1/alert', createAlertHandler(client, undefined, undefined, triagerFromEnv()));
 
   // ── Free-text notify, same bearer as /v1/alert (PET-579) ─────────
   app.post('/v1/notify', createNotifyHandler(client, reportsDmOn() ? undefined : keepNotifyReport));

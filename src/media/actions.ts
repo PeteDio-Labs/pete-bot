@@ -12,7 +12,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import { actDownload, actMedia, type MediaClientConfig } from '../clients/mediaAgent.js';
+import { actDownload, actGrabRelease, actMedia, actPlexRefresh, actReplace, actSeerrSync, type MediaClientConfig } from '../clients/mediaAgent.js';
 import { runUpdate } from '../clients/githubActions.js';
 import type { UpdateOutcome } from '../clients/githubActions.js';
 import type { Proposal } from '../lab/tools/propose.js';
@@ -90,6 +90,10 @@ export type ProposalResult =
 export interface RunDeps {
   act?: typeof actMedia;
   download?: typeof actDownload;
+  replace?: typeof actReplace;
+  plexRefresh?: typeof actPlexRefresh;
+  seerrSync?: typeof actSeerrSync;
+  grabRelease?: typeof actGrabRelease;
   update?: typeof runUpdate;
   media: MediaClientConfig;
   onStarted?: (url: string) => Promise<void>;
@@ -104,6 +108,30 @@ export async function runProposal(p: Proposal, deps: RunDeps): Promise<ProposalR
     return { kind: 'text', ok: false, text: `The subtitle search did not run: ${out.reason.slice(0, 300)}` };
   }
   if (p.action === 'choose') return { kind: 'text', ok: false, text: 'A clarification card has no action to run.' };
+  if (p.action === 'grab_release') {
+    const out = await (deps.grabRelease ?? actGrabRelease)(p.title, { guid: p.guid, indexerId: p.indexerId }, deps.media);
+    if (out.kind === 'done') return { kind: 'text', ok: true, text: `${p.title}: ${out.message}` };
+    if (out.kind === 'not-configured') return { kind: 'text', ok: false, text: 'The media assistant is not configured on this host (`LAB_ASK_TOKEN` is empty). Nothing ran.' };
+    return { kind: 'text', ok: false, text: `The grab did not run: ${out.reason.slice(0, 300)}` };
+  }
+  if (p.action === 'seerr_sync') {
+    const out = await (deps.seerrSync ?? actSeerrSync)(deps.media);
+    if (out.kind === 'done') return { kind: 'text', ok: true, text: out.message };
+    if (out.kind === 'not-configured') return { kind: 'text', ok: false, text: 'The media assistant is not configured on this host (`LAB_ASK_TOKEN` is empty). Nothing ran.' };
+    return { kind: 'text', ok: false, text: `The seerr sync did not run: ${out.reason.slice(0, 300)}` };
+  }
+  if (p.action === 'plex_refresh') {
+    const out = await (deps.plexRefresh ?? actPlexRefresh)(p.section, deps.media);
+    if (out.kind === 'done') return { kind: 'text', ok: true, text: `${p.title}: ${out.message}` };
+    if (out.kind === 'not-configured') return { kind: 'text', ok: false, text: 'The media assistant is not configured on this host (`LAB_ASK_TOKEN` is empty). Nothing ran.' };
+    return { kind: 'text', ok: false, text: `The Plex refresh did not run: ${out.reason.slice(0, 300)}` };
+  }
+  if (p.action === 'replace') {
+    const out = await (deps.replace ?? actReplace)(p.title, { fileId: p.fileId, grabId: p.grabId, ...(p.year !== undefined ? { year: p.year } : {}) }, deps.media);
+    if (out.kind === 'done') return { kind: 'text', ok: true, text: `${p.title}: ${out.message}` };
+    if (out.kind === 'not-configured') return { kind: 'text', ok: false, text: 'The media assistant is not configured on this host (`LAB_ASK_TOKEN` is empty). Nothing ran.' };
+    return { kind: 'text', ok: false, text: `The replacement did not run: ${out.reason.slice(0, 300)}` };
+  }
   if (p.action === 'download') {
     const out = await (deps.download ?? actDownload)(p.title, p.season, p.kind === 'series' ? 'series' : 'movie', deps.media);
     if (out.kind === 'done') return { kind: 'text', ok: true, text: `${p.title}: ${out.message}` };

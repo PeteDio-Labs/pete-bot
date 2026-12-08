@@ -9,6 +9,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
+import { gatewayFromEnv } from '../clients/llmGateway.js';
 import { parseAgents } from './access.js';
 import { parseToolkits } from './toolkits.js';
 
@@ -23,6 +24,9 @@ const EnvSchema = z.object({
   LAB_PROVIDER: z.literal('ollama', { errorMap: () => ({ message: 'must be ollama; the Anthropic gateway was retired (PET-744)' }) }).default('ollama'),
   LAB_OLLAMA_URL: z.string().url().default('http://192.168.50.246:11434'),
   LAB_OLLAMA_NUM_CTX: z.coerce.number().int().min(2048).max(32768).default(8192),
+  // The model gateway (PET-964). Both set routes every model call through it; either unset keeps Ollama direct.
+  LAB_LLM_GATEWAY_URL: z.string().url().optional(),
+  LAB_LLM_GATEWAY_TOKEN: z.string().optional(),
   LAB_MODEL: z.string().min(1).optional(),
   LAB_PVE_URL: z.string().regex(/^https:\/\//, 'must be https://'),
   LAB_PVE_TOKEN_ID: z.string().regex(/^[^@\s]+@[^!\s]+![^\s=]+$/, 'must look like user@realm!name'),
@@ -60,14 +64,23 @@ const EnvSchema = z.object({
   // search_knowledge (PET-745). The tool is offered only when the token is set.
   LAB_SEARCH_URL: z.string().url().default('http://192.168.50.12:8526'),
   LAB_SEARCH_TOKEN: TOKEN.optional(),
+  // ask_doctor: the read-only media-doctor process on 127.0.0.1. Offered only when the token is set.
+  LAB_DOCTOR_URL: z.string().url().default('http://127.0.0.1:8241'),
+  LAB_DOCTOR_TOKEN: TOKEN.optional(),
   // request_codex_review and check_codex_review (the lab MCP only). Offered when the token is set;
   // it is pete-bot's CODEX_REVIEW_BEARER_TOKEN, which opens /v1/codex-review alone.
   LAB_CODEX_REVIEW_URL: z.string().url().default('http://127.0.0.1:3015/v1/codex-review'),
   LAB_CODEX_REVIEW_TOKEN: TOKEN.optional(),
+  // get_alert (the lab MCP only): pete-bot's append-only alert log on this host. Offered when set.
+  LAB_ALERT_LOG_PATH: z.string().min(1).optional(),
+  // query_logs and trace_request (the lab MCP only): Loki on metrics-240, read-only. Offered when set.
+  LAB_LOKI_URL: z.string().url().optional(),
   // tracerr, for the media assistant (PET-869). 237 reaches its own LAN address through the
   // `lo` allowlist rule. The tools are offered only when the token is set, and the token is
   // lab-agent's own caller (`token_lab-agent`), never pete-bot's.
   LAB_MEDIA_TOOLKITS: z.string().optional(),
+  // The plan, act, check state machine for media questions. off: the original loop. shadow: the original loop answers and one plan call is logged beside it. on: read questions use the machine; writes still use the original loop.
+  LAB_MACHINE: z.enum(['off', 'shadow', 'on']).default('off'),
   LAB_METRICS_HOST: z.string().ip({ version: 'v4' }).optional(),
   LAB_METRICS_PORT: z.coerce.number().int().min(1024).max(65535).default(3019),
   LAB_METRICS_PEER: z.string().ip({ version: 'v4' }).default('192.168.50.240'),
@@ -91,6 +104,8 @@ export interface LabConfig {
   askToken: string;
   model: string;
   ollama: { url: string; numCtx: number };
+  /** petedio-llm, when both its URL and token are set. Null keeps Ollama direct. */
+  llmGateway: { url: string; token: string } | null;
   proxmox: { baseUrl: string; tokenId: string; tokenSecret: string; caPem: string };
   kuma: { baseUrl: string; slug: string };
   clones: { vault: string; iac: string; mediaIac: string };
@@ -101,10 +116,18 @@ export interface LabConfig {
   plane: { baseUrl: string; workspace: string; identifiers: string[]; token: string } | null;
   /** null while no search token is set. */
   search: { baseUrl: string; token: string } | null;
+  /** null while no doctor token is set. */
+  doctor: { baseUrl: string; token: string } | null;
   /** null while no token is set: the MCP then offers no Codex review tools. */
   codexReview: { url: string; token: string } | null;
+  /** null while no path is set: the MCP then offers no get_alert. */
+  alertLogPath: string | null;
+  /** null while no URL is set: the MCP then offers no log tools. */
+  loki: { baseUrl: string } | null;
   /** The toolkits the media assistant offers (LAB_MEDIA_TOOLKITS). Every kit when unset. */
   mediaToolkits: string[];
+  /** LAB_MACHINE: off, shadow or on. */
+  machine: 'off' | 'shadow' | 'on';
   /** null while LAB_METRICS_HOST is unset: /metrics then answers on loopback only. */
   metrics: { host: string; port: number; peer: string } | null;
   /** null while no tracerr token is set: the media assistant then answers 404. */
@@ -175,6 +198,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     askToken: e.LAB_ASK_TOKEN,
     model: e.LAB_MODEL ?? 'qwen3:8b',
     ollama: { url: e.LAB_OLLAMA_URL.replace(/\/$/, ''), numCtx: e.LAB_OLLAMA_NUM_CTX },
+    llmGateway: gatewayFromEnv(e.LAB_LLM_GATEWAY_URL, e.LAB_LLM_GATEWAY_TOKEN),
     proxmox: { baseUrl: e.LAB_PVE_URL, tokenId: e.LAB_PVE_TOKEN_ID, tokenSecret: e.LAB_PVE_TOKEN_SECRET, caPem },
     kuma: { baseUrl: e.LAB_KUMA_URL, slug: e.LAB_KUMA_SLUG },
     clones: { vault: e.LAB_VAULT_CLONE, iac: e.LAB_IAC_CLONE, mediaIac: e.LAB_MEDIA_IAC_CLONE },
@@ -189,9 +213,13 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     plane: e.LAB_PLANE_TOKEN
       ? { baseUrl: e.LAB_PLANE_URL, workspace: e.LAB_PLANE_WORKSPACE, identifiers: e.LAB_PLANE_PROJECTS.split(','), token: e.LAB_PLANE_TOKEN }
       : null,
+    doctor: e.LAB_DOCTOR_TOKEN ? { baseUrl: e.LAB_DOCTOR_URL.replace(/\/$/, ''), token: e.LAB_DOCTOR_TOKEN } : null,
     search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN } : null,
     codexReview: e.LAB_CODEX_REVIEW_TOKEN ? { url: e.LAB_CODEX_REVIEW_URL, token: e.LAB_CODEX_REVIEW_TOKEN } : null,
+    alertLogPath: e.LAB_ALERT_LOG_PATH ?? null,
+    loki: e.LAB_LOKI_URL ? { baseUrl: e.LAB_LOKI_URL.replace(/\/$/, '') } : null,
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),
+    machine: e.LAB_MACHINE,
     metrics: e.LAB_METRICS_HOST ? { host: e.LAB_METRICS_HOST, port: e.LAB_METRICS_PORT, peer: e.LAB_METRICS_PEER } : null,
     tracerr: e.LAB_MTRACE_TOKEN ? { baseUrl: e.LAB_MTRACE_URL.replace(/\/$/, ''), token: e.LAB_MTRACE_TOKEN } : null,
     bazarr: e.LAB_BAZARR_KEY ? { baseUrl: e.LAB_BAZARR_URL.replace(/\/$/, ''), apiKey: e.LAB_BAZARR_KEY } : null,

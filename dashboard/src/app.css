@@ -56,9 +56,21 @@
 .dash-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0; }
 .dash-confirm-box { display: grid; gap: .5rem; padding: .75rem; border: 3px solid var(--color-toon-ink, #0a0a1f); border-radius: 12px; background: var(--color-toon-paper, #fff6dc); color: var(--color-toon-ink, #0a0a1f); }
 .dash-confirm-box p { margin: 0; }
+/* A preview button looks off but stays a button, so a person can open the steps. The confirm button is really disabled. */
+.dash-btn-preview { filter: grayscale(1); }
+.dash-btn-off { opacity: .6; }
 .dash-back { margin: 0 0 .75rem; }
 .dash-banner summary { cursor: pointer; min-height: 24px; }
 .dash-banner > p { margin: .5rem 0 0; font-weight: 400; }
 
+/* Secrets: a bar, then groups of disclosure rows (kit 0.8.4). */
+.dash-keybar { display: grid; gap: .75rem; padding: .75rem; margin-bottom: 1rem; border: 3px solid var(--color-toon-ink, #0a0a1f); border-radius: 14px; background: var(--color-toon-paper, #fff6dc); box-shadow: 3px 3px 0 var(--color-toon-blue, #5f8dff); }
+.dash-group { margin-bottom: 1rem; }
+.dash-group-h { margin: 0 0 .5rem; font-family: var(--font-mono, ui-monospace, monospace); font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; }
+.dash-acts { display: grid; grid-template-columns: auto 1fr; gap: .5rem .75rem; align-items: center; margin: .75rem 0 0; }
+.dash-acts p { margin: 0; font-size: .875rem; }
+@media (max-width: 30rem) { .dash-acts { grid-template-columns: 1fr; } }
+.dash-keybar .dash-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
+.dash-keybar .dash-actions .toon-btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; padding-inline: .5rem; }
 /* A greyed button and the line that says why, stacked so the reason wraps under the button. */
 .dash-off { display: grid; gap: .375rem; justify-items: start; }

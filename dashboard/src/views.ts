@@ -161,6 +161,7 @@ export function attention(d: DashboardData, now: number): Attention[] {
   if (!d.cve || !cveIsFresh(d, now)) out.push({ state: 'unknown', kind: 'UNREAD', title: d.cve ? 'The CVE report is out of date' : 'The CVE report was not read', why: d.cve ? `The last run was ${ageText(d.cve.checkedAt, now)}.` : 'The feed carried no CVE report.', tab: 'health' });
   else if (!d.cve.kevChecked) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The exploited-vulnerability list was not read', why: 'So no finding is marked as exploited.', tab: 'health' });
   else if (!cveComplete(d.cve)) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The CVE run did not examine everything', why: d.cve.gaps.length ? `${d.cve.gaps.join('; ')}.` : 'It read no host or no package.', tab: 'health' });
+  if (d.unread.includes('llm')) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The model call table was not read', why: 'The feed carried an error or a section that did not parse.', tab: 'health' });
   if (d.unread.includes('backups')) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The backup report was unreadable', why: 'The feed carried one, and it did not parse.', tab: 'health' });
   else if (d.backups && !backupsFresh(d, now)) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The backup report is out of date', why: `It was last read ${ageText(d.backups.checkedAt, now)}.`, tab: 'health' });
   if (!d.plane) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The Plane board was not read', why: 'So it is unknown what waits on you.', tab: 'work' });
@@ -285,7 +286,27 @@ export function barState(d: DashboardData, now: number): { text: string; tone: T
 export const topBar = (d: DashboardData | null, now: number): string =>
   appbar({ title: 'Lab dashboard', sub: d ? `Read ${shortAge(d.generatedAt, now)} ago` : 'PeteDio Labs', state: d ? barState(d, now) : undefined, cls: 'dash-appbar' });
 
+/** One plain line about the staging box, before what was read. Drawn only when the feed carries the clock. A stop by the limit is not "down". */
+function stagingLine(d: DashboardData, now: number): string[] {
+  const c = d.staging;
+  if (!c) return [];
+  const hours = (sec: number): string => `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
+  const age = ageText(c.checkedAt, now);
+  const text =
+    c.state === 'up' ? `Staging up ${hours(c.uptimeSec)}, shuts down at 24h (in ${hours(c.shutsDownInSec)}). Read ${age}.`
+    : c.state === 'limit' ? `Staging stopped by the 24-hour limit. A new push starts a fresh 24 hours. Read ${age}.`
+    : c.state === 'stopped' ? `Staging is stopped. Read ${age}.`
+    : `The staging clock was not read: ${c.detail || 'no reason given'}.`;
+  return [readout(text)];
+}
+
 export function nowBlocks(d: DashboardData, now: number): string[] {
+  const blocks = nowCore(d, now);
+  const last = blocks.length - 1;
+  return [...blocks.slice(0, last), ...stagingLine(d, now), blocks[last]!];
+}
+
+function nowCore(d: DashboardData, now: number): string[] {
   const all = attention(d, now);
   // Worst first: a thing that is wrong now sits above a thing that needs a step. Array.sort is stable, so each group keeps its order.
   const act = all.filter((a) => a.state !== 'unknown').sort((x, y) => Number(y.state === 'down') - Number(x.state === 'down'));
@@ -401,6 +422,13 @@ export function healthBlocks(d: DashboardData, now: number): string[] {
     const rows = [...b.guests].sort((x, y) => rank[backupState(x, now)] - rank[backupState(y, now)]).map((g) => row({ leadTone: backupsFresh(d, now) ? ({ ok: 'blue', warn: 'yellow', down: 'red' } as const)[backupState(g, now)] : 'mist', lead: backupsFresh(d, now) ? word[backupState(g, now)] : 'UNKNOWN', title: g.guest, sub: g.detail || (!backupsFresh(d, now) ? 'The backup report is out of date, so this record may have changed.' : g.lastGood ? `Last good run ${ageText(g.lastGood, now)}.` : 'No good run is on record.'), aside: g.lastGood ? ageText(g.lastGood, now) : 'no good run', dot: backupsFresh(d, now) ? ({ ok: undefined, warn: 'yellow', down: 'red' } as const)[backupState(g, now)] : 'mist' }));
     blocks.push(section(num(), 'Last good backup per guest', list(rows, { label: 'Last good backup per guest' })));
   }
+  const L = d.llm;
+  if (L) {
+    const secs = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
+    const fresh = isFresh(now - Date.parse(L.checkedAt), STALE_MS * 2);
+    const rows = L.rows.map((r) => row({ leadTone: !fresh ? 'mist' : r.result === 'ok' ? 'blue' : 'red', lead: !fresh ? 'UNKNOWN' : r.result === 'ok' ? 'OK' : r.result.replace(/_/g, ' ').toUpperCase(), title: r.caller, sub: `Waited ${secs(r.queueMs)}, ran ${secs(r.latencyMs)}.`, aside: ageText(r.at, now), dot: r.result === 'ok' ? undefined : 'red' }));
+    blocks.push(section(num(), 'Model calls, newest first', rows.length ? list(rows, { label: 'Recent model calls' }) : readout(L.examined === 0 ? 'No model call is on record in the last 24 hours.' : `${plural(L.examined, 'record')} ${L.examined === 1 ? 'was' : 'were'} read and none could be parsed, so the table is unknown, not empty.`)));
+  }
   const c = d.cve;
   if (c && c.findings.length) {
     const short = { critical: 'CRIT', high: 'HIGH', medium: 'MED', low: 'LOW' } as const;
@@ -423,7 +451,7 @@ export function healthBlocks(d: DashboardData, now: number): string[] {
   const gaps = c && c.gaps.length ? ` The CVE run could not examine: ${c.gaps.join('; ')}.` : '';
   const kevNote = c && !c.kevChecked ? ' The exploited-vulnerability list was not read, so no finding is marked as exploited.' : '';
   const capNote = c && c.exploited !== null && c.exploited > c.findings.filter((f) => f.kev).length ? ` The list shows ${plural(c.findings.length, 'finding')}. The run found ${c.exploited} exploited in all, so the list is capped.` : '';
-  blocks.push(readout(`${b ? `Read ${plural(b.guests.length, 'backup record')}, ${ageText(b.checkedAt, now)}.` : 'The feed carried no backup report.'} ${c ? `Read ${c.packages} package versions on ${plural(c.hosts, 'host')} against ${plural(c.advisories, 'advisory', 'advisories')}, ${ageText(c.checkedAt, now)}.${c.notChecked.length ? ` Not checked: ${c.notChecked.join(', ')}.` : ''}${gaps}${kevNote}${capNote}` : 'The CVE report was not read.'} ${notRead}`));
+  blocks.push(readout(`${L ? `Read ${plural(L.examined, 'model call record')} from the gateway log${L.examined >= 200 ? ' (capped at 200, so the 24 hours may hold more)' : ''}, ${L.unparsed ? `${L.unparsed} unreadable, ` : ''}${ageText(L.checkedAt, now)}. Calls store lengths and hashes, never text.` : 'The feed carried no model call table.'} ${b ? `Read ${plural(b.guests.length, 'backup record')}, ${ageText(b.checkedAt, now)}.` : 'The feed carried no backup report.'} ${c ? `Read ${c.packages} package versions on ${plural(c.hosts, 'host')} against ${plural(c.advisories, 'advisory', 'advisories')}, ${ageText(c.checkedAt, now)}.${c.notChecked.length ? ` Not checked: ${c.notChecked.join(', ')}.` : ''}${gaps}${kevNote}${capNote}` : 'The CVE report was not read.'} ${notRead}`));
   return blocks;
 }
 export const healthView = (d: DashboardData, now: number): string => healthBlocks(d, now).join('');
@@ -518,7 +546,27 @@ export function servicesRecord(d: DashboardData, now: number): string {
 
 // ---- Work: what is waiting on me, and what is stuck? ----
 
+/** The week's shipped PRs, as one tap-to-open record under Work. Empty when the feed carried no weekly report. */
+function shippedBlocks(d: DashboardData, now: number, num: string): string[] {
+  const w = d.shipped;
+  if (!w) return [];
+  const prs = w.prs.length ? list(w.prs.map((x) => row({ lead: `${x.repo} #${x.number}`, title: x.title, aside: x.author })), { label: 'Newest merged pull requests' }) : p('No merged pull request is listed.');
+  const repos = w.repos.length ? list(w.repos.map((x) => row({ lead: String(x.count), title: x.repo })), { label: 'Merged pull requests per repository' }) : '';
+  const cover = `Read ${w.reposRead} of ${w.reposTotal} repositories${w.unread.length ? `. Not read: ${w.unread.join(', ')}` : ''}.`;
+  const panel = (w.summary ? p(w.summary) : '') + prs + repos + readout(`Week of ${w.week}, written ${ageText(w.generatedAt, now)}. ${cover} ${w.capped.length ? `At least this many: the read of ${w.capped.join(', ')} stopped inside the week. ` : ''}The list shows the newest ${w.prs.length} of ${w.total}. ${w.openNow} still open.`);
+  return [section(num, 'Shipped this week', list([disclosure({ id: 'work-shipped', lead: 'PR', title: `${w.capped.length ? 'At least ' : ''}${plural(w.total, 'pull request')} merged`, note: `week of ${w.week}`, native: true, panel })], { label: 'The week\'s merged pull requests' }))];
+}
+
 export function workBlocks(d: DashboardData, now: number): string[] {
+  const out = workCore(d, now);
+  const extra = shippedBlocks(d, now, String(out.filter((b) => b.includes('dash-section')).length + 1).padStart(2, '0'));
+  if (!extra.length) return out;
+  // Keep the closing readout last.
+  const last = out.length - 1;
+  return [...out.slice(0, last), ...extra, out[last]!];
+}
+
+function workCore(d: DashboardData, now: number): string[] {
   const pl = d.plane;
   const gap = 'Pending lab-write taps and pull requests that wait for your word are not in the feed yet.';
   if (!pl) return [verdict({ state: 'unknown', title: 'The Plane board was not read', body: 'So it is unknown what waits on you.' }), readout(`The Plane board was not read. ${gap}`)];
@@ -607,7 +655,7 @@ export function cveHistoryChart(d: DashboardData): string {
   if (!h) return empty('The CVE history was not read, so there is no chart.');
   if (h.cve.length === 0) return empty('Read 0 days of CVE history.');
   const chart = drawBars(
-    { label: 'Open CVE findings with a fix, per day', columns: h.cve.map((x) => ({ label: shortDay(x.day), segments: [{ value: x.critical, tone: 'red', label: 'critical' }, { value: x.high, tone: 'yellow', label: 'high' }, { value: x.medium, tone: 'violet', label: 'medium' }, { value: x.low, tone: 'hatch', label: 'low' }] })) },
+    { label: 'Open CVE findings, per day', columns: h.cve.map((x) => ({ label: shortDay(x.day), segments: [{ value: x.critical, tone: 'red', label: 'critical' }, { value: x.high, tone: 'yellow', label: 'high' }, { value: x.medium, tone: 'violet', label: 'medium' }, { value: x.low, tone: 'hatch', label: 'low' }] })) },
     [{ label: 'Critical', tone: 'red' }, { label: 'High', tone: 'yellow' }, { label: 'Medium', tone: 'violet' }, { label: 'Low', tone: 'hatch' }],
   );
   return card(chart + chartTable({ caption: 'CVE findings per day', head: ['Day', 'Critical', 'High', 'Medium', 'Low'], rows: h.cve.map((x) => [x.day, String(x.critical), String(x.high), String(x.medium), String(x.low)]) }) + note(`${plural(h.cve.length, 'day')} of CVE counts.`));

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { clampTimeout, limited, ollamaTriager, parseTriage, plain, triageNote, triagerFromEnv } from './triage.js';
+import { TRIAGE_BUSY, gatewayTriager, clampTimeout, limited, ollamaTriager, parseTriage, plain, triageNote, triagerFromEnv } from './triage.js';
 
 const reply = (content: string) => (async () => new Response(JSON.stringify({ message: { content } }))) as unknown as typeof fetch;
 
@@ -78,8 +78,46 @@ describe('limits', () => {
     const gate = new Promise<void>((r) => (release = r));
     const t = limited(async () => { await gate; return { act: true, why: 'a', step: 'b' }; }, 1);
     const first = t({ monitor: 'a', detail: '' });
-    expect(await t({ monitor: 'b', detail: '' })).toBeNull();
+    const skipped = await t({ monitor: 'b', detail: '' });
+    expect(skipped).toBe(TRIAGE_BUSY);
+    expect(triageNote(skipped)).toBeUndefined();
     release();
     expect((await first)?.step).toBe('b');
+  });
+});
+
+describe('gatewayTriager', () => {
+  const G = { url: 'http://127.0.0.1:3100', token: 'g'.repeat(40) };
+  const S = { url: 'http://o:11434', model: 'qwen3:8b', timeoutMs: 1000 };
+  const good = '{"act":true,"why":"disk full","step":"free space"}';
+  test('asks the gateway as kuma-triage at priority 0 with JSON format', async () => {
+    const f = (async (_u: string, init: RequestInit) => {
+      const b = JSON.parse(String(init.body));
+      expect(b).toMatchObject({ caller: 'kuma-triage', priority: 0, format: 'json' });
+      return new Response(JSON.stringify({ ok: true, text: good, toolCalls: [], tokensIn: 1, tokensOut: 1 }));
+    }) as unknown as typeof fetch;
+    expect(await gatewayTriager(G, S, null, f)({ monitor: 'm', detail: 'd' })).toEqual({ act: true, why: 'disk full', step: 'free space' });
+  });
+  test('falls back to the direct triager when the gateway is unreachable', async () => {
+    const f = (async () => { throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' }); }) as unknown as typeof fetch;
+    const direct = async () => ({ act: false, why: 'blip', step: '' });
+    expect(await gatewayTriager(G, S, direct, f)({ monitor: 'm', detail: 'd' })).toEqual({ act: false, why: 'blip', step: '' });
+  });
+  test('does not fall back when the gateway answers with an error', async () => {
+    const f = (async () => new Response('{"error":"x"}', { status: 502 })) as unknown as typeof fetch;
+    let called = false;
+    const direct = async () => { called = true; return null; };
+    await expect(gatewayTriager(G, S, direct, f)({ monitor: 'm', detail: 'd' })).rejects.toThrow('502');
+    expect(called).toBe(false);
+  });
+});
+
+describe('gatewayTriager timeout', () => {
+  test('does not ask Ollama direct when the gateway accepted the call but answered late', async () => {
+    const f = (async () => { throw new DOMException('timed out', 'TimeoutError'); }) as unknown as typeof fetch;
+    let called = false;
+    const direct = async () => { called = true; return null; };
+    await expect(gatewayTriager({ url: 'http://127.0.0.1:3100', token: 'g'.repeat(40) }, { url: 'http://o', model: 'm', timeoutMs: 50 }, direct, f)({ monitor: 'm', detail: 'd' })).rejects.toThrow('no answer');
+    expect(called).toBe(false);
   });
 });

@@ -18,6 +18,7 @@ export const MEDIA_TOOLKITS: Record<string, readonly string[]> = {
   audit: ['check_seerr_drift', 'check_app_versions', 'list_partial_files', 'get_now_playing'],
   subtitles: ['check_subtitles', 'find_subtitles', 'request_action'],
   search: ['search_knowledge'],
+  doctor: ['ask_doctor'],
 };
 
 export const ALL_TOOLKITS = Object.keys(MEDIA_TOOLKITS);

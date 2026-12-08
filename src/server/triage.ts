@@ -9,6 +9,8 @@
  * The monitor name and probe message come from Kuma and are untrusted text. The reply is
  * parsed as JSON, every field is length-capped, and no field becomes a button or a command.
  */
+import { GatewayUnreachable, gatewayChat, gatewayFromEnv, type GatewaySettings } from '../clients/llmGateway.js';
+
 export interface TriageInput {
   monitor: string;
   detail: string;
@@ -93,6 +95,41 @@ export function ollamaTriager(s: TriageSettings, fetchImpl: typeof fetch = fetch
   };
 }
 
+/**
+ * Triage through petedio-llm (PET-964): queued at the top priority and audited as caller `kuma-triage`.
+ * A gateway that cannot be reached falls back to `direct`, so a DOWN still gets its hint. A gateway that
+ * answers with an error does not: that call is on the record, and a second try would not be.
+ */
+export function gatewayTriager(g: GatewaySettings, s: TriageSettings, direct: Triager | null, fetchImpl: typeof fetch = fetch): Triager {
+  return async ({ monitor, detail }) => {
+    try {
+      const body = await gatewayChat(
+        g,
+        {
+          caller: 'kuma-triage',
+          priority: 0,
+          format: 'json',
+          maxTokens: 300,
+          messages: [
+            { role: 'system', content: SYSTEM },
+            { role: 'user', content: `Monitor: ${monitor.slice(0, 120)}\nProbe message: ${detail.slice(0, 600)}` },
+          ],
+        },
+        s.timeoutMs,
+        undefined,
+        fetchImpl,
+      );
+      return parseTriage(body.message.content);
+    } catch (err) {
+      if (err instanceof GatewayUnreachable && direct) {
+        console.warn(`triage: ${err.message}; asking Ollama direct, this call is not audited`);
+        return direct({ monitor, detail });
+      }
+      throw err;
+    }
+  };
+}
+
 /** The line added under a DOWN. Null when triage says no action: the plain DM stands. */
 export function triageNote(r: TriageResult | null): string | undefined {
   if (!r || !r.act) return undefined;
@@ -105,11 +142,14 @@ export function clampTimeout(raw: string | undefined): number {
   return Number.isFinite(n) && n >= 500 && n <= 15_000 ? Math.round(n) : 4000;
 }
 
-/** At most `max` calls run at once. A call over the limit is skipped, and its DM goes out plain. */
+/** What `limited` answers for a call it skipped. Compare by identity: the model was never asked, so the caller may try again. */
+export const TRIAGE_BUSY: TriageResult = Object.freeze({ act: false, why: 'triage busy', step: '' });
+
+/** At most `max` calls run at once. A call over the limit is skipped with TRIAGE_BUSY, and its DM goes out plain. */
 export function limited(t: Triager, max = 2): Triager {
   let running = 0;
   return async (i) => {
-    if (running >= max) return null;
+    if (running >= max) return TRIAGE_BUSY;
     running++;
     try {
       return await t(i);
@@ -119,9 +159,15 @@ export function limited(t: Triager, max = 2): Triager {
   };
 }
 
-/** Off unless TRIAGE_OLLAMA_URL names an Ollama server. */
+/**
+ * Off unless TRIAGE_OLLAMA_URL names an Ollama server. With LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN both set,
+ * calls go through the model gateway and Ollama direct is only the fallback for an unreachable gateway.
+ */
 export function triagerFromEnv(env: Record<string, string | undefined> = process.env): Triager | null {
   const url = (env.TRIAGE_OLLAMA_URL ?? '').trim().replace(/\/+$/, '');
   if (!/^https?:\/\//.test(url)) return null;
-  return limited(ollamaTriager({ url, model: (env.TRIAGE_MODEL ?? '').trim() || 'qwen3:8b', timeoutMs: clampTimeout(env.TRIAGE_TIMEOUT_MS) }));
+  const settings = { url, model: (env.TRIAGE_MODEL ?? '').trim() || 'qwen3:8b', timeoutMs: clampTimeout(env.TRIAGE_TIMEOUT_MS) };
+  const direct = ollamaTriager(settings);
+  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
+  return limited(gateway ? gatewayTriager(gateway, settings, direct) : direct);
 }

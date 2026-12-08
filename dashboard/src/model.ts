@@ -6,6 +6,7 @@
  * Every view says what it examined (counts and the time of the read), so "0 findings after
  * reading 412 packages" and "0 findings because nothing was read" do not look alike.
  */
+import type { KeyList } from './keys.ts';
 export type Side = 'lab' | 'cloud';
 export type Health = 'ok' | 'down' | 'unknown';
 export type Severity = 'critical' | 'high' | 'medium' | 'low';
@@ -82,6 +83,8 @@ export interface PlaneDetail {
 /** One guest's backup record. `lastGood` is null when no good run is on record. */
 export interface BackupRow { guest: string; lastGood: string | null; detail: string }
 /** A backup is nightly: late after 36 hours, and wrong after 72 hours or with no good run on record. */
+export interface LlmRow { at: string; caller: string; queueMs: number; latencyMs: number; result: string }
+
 export const BACKUP_LATE_MS = 36 * 3_600_000;
 export const BACKUP_DOWN_MS = 72 * 3_600_000;
 export function backupState(b: BackupRow, now: number): 'ok' | 'warn' | 'down' {
@@ -90,9 +93,18 @@ export function backupState(b: BackupRow, now: number): 'ok' | 'warn' | 'down' {
   return age > BACKUP_LATE_MS ? 'warn' : 'ok';
 }
 
+/** The staging box's 24-hour clock. Null when the feed carried none, which draws nothing. */
+export type StagingClock =
+  | { state: 'up'; uptimeSec: number; shutsDownInSec: number; checkedAt: string }
+  | { state: 'limit' | 'stopped' | 'unknown'; checkedAt: string; detail: string };
+
 export interface DashboardData {
+  /** The staging clock. Null when the feed carried none or it did not parse. */
+  staging: StagingClock | null;
   /** The last good backup per guest. Null when the feed carried no backup report or it did not parse. */
   backups: { checkedAt: string; guests: BackupRow[] } | null;
+  /** The model call table (llm-gateway through Loki). Null when the feed carried none or it did not parse. `examined` counts log lines read, `unparsed` the ones that did not parse. */
+  llm: { checkedAt: string; examined: number; unparsed: number; rows: LlmRow[]; byResult: Record<string, number> } | null;
   history: { alerts: DayAlerts[]; cve: DayCve[]; drills: Drill[]; uptime: Record<string, UptimeCell[]> } | null;
   generatedAt: string;
   source: string;
@@ -105,8 +117,12 @@ export interface DashboardData {
   sites: SiteRow[];
   /** `cycle` names the current cycle. `lost` counts cycle items missing from the board read, so the counts cover fewer items than the cycle holds. */
   plane: { checkedAt: string; open: number; needsPedro: number; inReview: number; cycle: string; lost: number | null; /** The cycle's progress, split and open items. Null when the feed carried none or a part of it did not parse: the view then shows the counts alone. */ detail: PlaneDetail | null } | null;
+  /** The last key list the lab read, with when it read it. Null when the feed carried none or it did not parse. Names, owners and dates only. */
+  keys: { list: KeyList; at: number } | null;
+  /** The newest weekly PR report. Null when the feed carried none or it did not parse. */
+  shipped: { week: string; generatedAt: string; total: number; openNow: number; reposRead: number; reposTotal: number; unread: string[]; /** Repos whose read stopped inside the week: the total is then a lower bound. */ capped: string[]; repos: { repo: string; count: number }[]; prs: { repo: string; number: number; title: string; author: string }[]; summary: string } | null;
   /** Live sections the feed did not carry or carried stale. Their tiles read `unknown`, never a zero. */
-  unread: ('needs' | 'alerts' | 'backups')[];
+  unread: ('needs' | 'alerts' | 'backups' | 'llm')[];
   /** Service rows the parser dropped. Probe totals then cover fewer services than the feed listed. */
   droppedServices: number;
 }
@@ -241,7 +257,7 @@ export function parseDashboard(raw: unknown): { data: DashboardData; problems: s
     problems.push(`${k} is missing or not a list`);
     return [];
   };
-  const unread = new Set<'needs' | 'alerts' | 'backups'>((['needs', 'alerts'] as const).filter((k) => !Array.isArray(o[k])));
+  const unread = new Set<'needs' | 'alerts' | 'backups' | 'llm'>((['needs', 'alerts'] as const).filter((k) => !Array.isArray(o[k])));
   const needs: Needs[] = [];
   for (const n of arr('needs')) if (isObj(n) && str(n.id) && str(n.title) && str(n.step)) needs.push({ id: str(n.id, 80), title: str(n.title, 160), why: str(n.why), step: str(n.step), since: str(n.since, 40) });
   else {
@@ -321,5 +337,63 @@ export function parseDashboard(raw: unknown): { data: DashboardData; problems: s
       unread.add('backups');
     } else backups = { checkedAt: str(bk.checkedAt, 40), guests: rows.slice(0, 60).map((g) => { const r = g as Record<string, unknown>; return { guest: str(r.guest, 60), lastGood: str(r.lastGood, 40) || null, detail: str(r.detail, 160) }; }) };
   }
-  return { data: { backups, history, generatedAt: str(o.generatedAt, 40), source: str(o.source, 40) || 'unknown', triage, needs, alerts, cve, services, sites, plane, unread: [...unread], droppedServices: droppedServices + (num(o.droppedServices) ?? 0) }, problems };
+  let llm: DashboardData['llm'] = null;
+  const lm = o.llm;
+  if (isObj(lm) && typeof lm.error === 'string') {
+    problems.push(`the model call table could not be read (${str(lm.error, 120)})`);
+    unread.add('llm');
+  } else if (lm !== undefined) {
+    const rows = isObj(lm) && Array.isArray(lm.rows) ? lm.rows : null;
+    if (!isObj(lm) || !str(lm.checkedAt) || !rows || num(lm.examined) === null || num(lm.unparsed) === null || rows.some((r) => !isObj(r) || !str(r.at) || !str(r.caller) || num(r.queueMs) === null || num(r.latencyMs) === null || !str(r.result))) {
+      problems.push('the model call table was unreadable');
+      unread.add('llm');
+    } else {
+      const by: Record<string, number> = {};
+      if (isObj(lm.byResult)) for (const [k, v] of Object.entries(lm.byResult)) if (num(v) !== null) by[k.slice(0, 20)] = num(v) as number;
+      llm = { checkedAt: str(lm.checkedAt, 40), examined: num(lm.examined) as number, unparsed: num(lm.unparsed) as number, byResult: by, rows: rows.slice(0, 50).map((r) => { const x = r as Record<string, unknown>; return { at: str(x.at, 40), caller: str(x.caller, 40), queueMs: num(x.queueMs) as number, latencyMs: num(x.latencyMs) as number, result: str(x.result, 20) }; }) };
+    }
+  }
+  let keysSec: DashboardData['keys'] = null;
+  const ks = o.keys;
+  if (ks !== undefined) {
+    const at = isObj(ks) ? Date.parse(str(ks.at, 40)) : NaN;
+    const rows = isObj(ks) && Array.isArray(ks.rows) ? ks.rows : null;
+    const rowOk = (r: unknown): r is Record<string, unknown> => isObj(r) && /^[a-z][a-z0-9-]{1,30}$/.test(str(r.name)) && typeof r.hasToken === 'boolean' && typeof r.inCallers === 'boolean' && typeof r.expired === 'boolean' && typeof r.renewSoon === 'boolean';
+    if (!isObj(ks) || !Number.isFinite(at) || !rows || rows.length === 0 || rows.length > 100 || !rows.every(rowOk)) problems.push('the key list was unreadable');
+    else {
+      keysSec = {
+        at,
+        list: {
+          read: str(ks.read, 200),
+          unparsed: Math.max(0, num(ks.unparsed) ?? 0),
+          rows: rows.map((r) => { const x = r as Record<string, unknown>; return { name: str(x.name, 31), owner: str(x.owner, 60), hasToken: x.hasToken === true, version: str(x.version, 12) || null, expires: str(x.expires, 40) || null, daysLeft: num(x.daysLeft), expired: x.expired === true, renewSoon: x.renewSoon === true, inCallers: x.inCallers === true }; }),
+        },
+      };
+    }
+  }
+  let staging: StagingClock | null = null;
+  if (o.staging !== undefined) {
+    const st = o.staging;
+    const at = isObj(st) ? str(st.checkedAt, 40) : '';
+    if (isObj(st) && st.state === 'up' && num(st.uptimeSec) !== null && num(st.shutsDownInSec) !== null && at) staging = { state: 'up', uptimeSec: num(st.uptimeSec)!, shutsDownInSec: num(st.shutsDownInSec)!, checkedAt: at };
+    else if (isObj(st) && (st.state === 'limit' || st.state === 'stopped' || st.state === 'unknown') && at) staging = { state: st.state, checkedAt: at, detail: str(st.detail, 160) };
+    else problems.push('the staging clock was unreadable');
+  }
+  let shipped: DashboardData['shipped'] = null;
+  const sh = o.shipped;
+  if (sh !== undefined) {
+    const nums = isObj(sh) ? [num(sh.total), num(sh.openNow), num(sh.reposRead), num(sh.reposTotal)] : [];
+    if (!isObj(sh) || !str(sh.week) || !str(sh.generatedAt) || nums.some((v) => v === null) || !Array.isArray(sh.repos) || !Array.isArray(sh.prs)) problems.push('the weekly PR report was unreadable');
+    else {
+      shipped = {
+        week: str(sh.week, 10), generatedAt: str(sh.generatedAt, 40), total: nums[0]!, openNow: nums[1]!, reposRead: nums[2]!, reposTotal: nums[3]!,
+        unread: (Array.isArray(sh.unread) ? sh.unread : []).map((x) => str(x, 60)).filter(Boolean).slice(0, 10),
+        repos: sh.repos.filter((r) => isObj(r) && str(r.repo) && num(r.count) !== null).slice(0, 8).map((r) => ({ repo: str((r as Record<string, unknown>).repo, 60), count: num((r as Record<string, unknown>).count)! })),
+        prs: sh.prs.filter((r) => isObj(r) && str(r.title) && num(r.number) !== null).slice(0, 10).map((r) => { const x = r as Record<string, unknown>; return { repo: str(x.repo, 60), number: num(x.number)!, title: str(x.title, 160), author: str(x.author, 40) }; }),
+        capped: (Array.isArray(sh.capped) ? sh.capped : []).map((x) => str(x, 60)).filter(Boolean).slice(0, 10),
+        summary: str(sh.summary, 800),
+      };
+    }
+  }
+  return { data: { staging, shipped, keys: keysSec, backups, llm, history, generatedAt: str(o.generatedAt, 40), source: str(o.source, 40) || 'unknown', triage, needs, alerts, cve, services, sites, plane, unread: [...unread], droppedServices: droppedServices + (num(o.droppedServices) ?? 0) }, problems };
 }
