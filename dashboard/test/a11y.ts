@@ -149,7 +149,7 @@ try {
         return { view: document.getElementById('main')!.dataset.view, tabs: getComputedStyle(document.querySelector('.toon-tabbar')!).display, n: bs.length, enabled: bs.filter((b) => b.getAttribute('aria-disabled') !== 'true').length, noWhy: bs.filter((b) => !document.getElementById(b.getAttribute('aria-describedby') ?? '')?.textContent).length, short: bs.filter((b) => b.getBoundingClientRect().height < 43.5).length, focus: document.activeElement?.id };
       });
       if (o.view !== 'villains' || o.tabs !== 'none') fail.push(`villains @${w}: the page did not replace the tabs (${JSON.stringify(o)})`);
-      if (o.n !== 5 || o.enabled !== 0) fail.push(`villains @${w}: expected 5 greyed buttons and 0 live ones, read ${JSON.stringify(o)}`);
+      if (o.n !== 7 || o.enabled !== 0) fail.push(`villains @${w}: expected 7 greyed buttons and 0 live ones, read ${JSON.stringify(o)}`);
       if (o.noWhy !== 0 || o.short !== 0) fail.push(`villains @${w}: a button has no reason or is under 44 px (${JSON.stringify(o)})`);
       if (o.focus !== 'villains-h') fail.push(`villains @${w}: focus is on "${o.focus}", not the page's heading`);
       await v.addScriptTag({ url: '/__axe.js' });
