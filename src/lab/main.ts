@@ -23,6 +23,7 @@ import { StagingClock, alertText, type GuestReading, type StagingState } from '.
 import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, type DriftOutcome } from './drift.js';
 import { readKuma } from './tools/kuma.js';
 import { httpProbeTool } from './tools/http.js';
+import { previewChangeTool } from './tools/preview.js';
 import { grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { queryLogsTool, traceRequestTool } from './tools/loki.js';
@@ -280,6 +281,8 @@ if (cfg.mcp) {
   }
   const probe = httpProbeTool();
   mcpTools.set(probe.name, probe);
+  const preview = previewChangeTool();
+  mcpTools.set(preview.name, preview);
   if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki)]) mcpTools.set(t.name, t);
   if (cfg.alertLogPath) mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
