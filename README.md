@@ -456,6 +456,7 @@ holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at lab-agent's startup
 | `UPDATES_WORKFLOW` | No | `media-updates.yml` | The workflow `/update` dispatches |
 | `GITHUB_KEYS_TOKEN` | No | — | Token the dashboard's Secrets API dispatches `keys.yml` with. Fine-grained, limited to `PeteDio-Labs/petedio-iac`, Actions read and write. With `KEYS_ADMIN_EMAILS`, it turns `/api/keys` on; either one empty leaves it answering 404 |
 | `KEYS_ADMIN_EMAILS` | No | — | Comma-separated emails allowed to use `/api/keys`. They must also pass the dashboard's Access check |
+| `LOKI_URL` | No | — | Loki base URL. With it, the dashboard feed carries an `llm` section read from `{job="llm-gateway"}` (the last 24 hours, cached for a minute), and the Health tab lists the newest model calls. Empty leaves the table out. The records hold lengths and hashes, never text |
 | `KEYS_REPO`, `KEYS_WORKFLOW` | No | `PeteDio-Labs/petedio-iac`, `keys.yml` | The workflow the Secrets API dispatches |
 | `UPDATES_FIND_TIMEOUT_MS` | No | `90000` | How long a dispatched run may take to appear |
 | `UPDATES_RUN_TIMEOUT_MS` | No | `1800000` | How long `/update` follows a run |
@@ -527,7 +528,11 @@ If Qwen cannot answer, the week keeps its count and shows "Summary not generated
 
 ## Secrets API (dashboard)
 
+The feed's `backups`, `history` and `triage` sections come from three places. `backups` is the newest backup copy per guest, read by lab-agent from Proxmox (`GET /v1/backups`, the ask bearer, cached 5 minutes) and left out of the feed when the read fails. `history` and `triage` come from `dashboard-ledger.json` beside the report store (`src/reports/ledger.ts`), which a sampler fills every 5 minutes: alerts per day, one uptime cell per service per half hour, and the incident counts since the ledger began. CVE days come from the hub's daily records. Triage is not wired into the alert path, so every incident counts as sent plain unless a held DOWN carried a card. No failover drill is recorded anywhere, so the drill list is empty.
+
 `/api/keys` serves the dashboard's Secrets screen, on the same listener and behind the same Access check as the rest of the dashboard.
+
+With the token and admin list set, pete-bot also starts `keys.yml` `list` 90 seconds after start and every 6 hours, and keeps the parsed result in `keys-list.json` beside the report store (`src/keys/cache.ts`, `src/keys/refresh.ts`). A finished `list` read through `/api/keys` refreshes it too. `/api/dashboard` carries it as the `keys` section, so the read-only staging screen can show it. The section holds names, owners and dates; no key value is read here. A run that fails leaves the last good list in place and logs why.
 
 | Route | Does |
 |---|---|
