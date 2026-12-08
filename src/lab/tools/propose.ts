@@ -6,14 +6,14 @@
  * it. A model that is steered by a title, a torrent name or a tracker message can propose,
  * and it still cannot act.
  *
- * ⚠ EIGHT ACTIONS EXIST, each fully specified: a subtitle search and a download search, each for ONE
- * title that resolved to ONE library item,  a held-release grab (one movie release rejected only for the seeder minimum), a Plex library refresh (scans one section, deletes nothing), a movie replacement (deletes one wrong movie's file), an update check, an update apply for one named target, and
+ * ⚠ NINE ACTIONS EXIST, each fully specified: a subtitle search and a download search, each for ONE
+ * title that resolved to ONE library item,  a blocklist of one title's failing downloads, a held-release grab (one movie release rejected only for the seeder minimum), a Plex library refresh (scans one section, deletes nothing), a movie replacement (deletes one wrong movie's file), an update check, an update apply for one named target, and
  * `choose`, a clarification card that changes nothing. A title that matches several items does not
  * throw and is not guessed: it becomes a `choose` card of the candidates, and the tap re-asks.
  */
 import { z } from 'zod';
 import { listItems, matchTitle, type Item, type BazarrConfig, type BazarrKind } from './bazarr.js';
-import { previewGrabViaTracerr, previewReplaceViaTracerr, refreshPlexViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, type PlexSection, type TracerrConfig } from './tracerr.js';
+import { previewBlocklistViaTracerr, previewGrabViaTracerr, previewReplaceViaTracerr, refreshPlexViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, type PlexSection, type TracerrConfig } from './tracerr.js';
 import { LabToolError, type LabTool } from './types.js';
 
 /** How tracerr compares titles: no accents, no leading article, & as and, punctuation as a space. */
@@ -27,6 +27,7 @@ export type Proposal =
   | { action: 'subtitles'; kind: BazarrKind; id: number; title: string; label: string; confirm: true }
   | { action: 'download'; kind: BazarrKind; title: string; season?: number; preview?: string; label: string; confirm: true }
   | { action: 'replace'; title: string; year?: number; fileId: number; grabId: number; file: string | null; release: string; label: string; confirm: true }
+  | { action: 'blocklist'; title: string; queueIds: number[]; preview: string; label: string; confirm: true }
   | { action: 'grab_release'; title: string; guid: string; indexerId: number; release: string; seeders: number; label: string; confirm: true }
   | { action: 'plex_refresh'; section: PlexSection; title: string; preview?: string; label: string; confirm: true }
   | { action: 'seerr_sync'; preview?: string; label: string; confirm: true }
@@ -53,7 +54,7 @@ function resolve(items: Item[], title: string, kind: BazarrKind | undefined, rep
 
 export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: TracerrConfig): LabTool {
   const input = z.object({
-    action: z.enum(['subtitles', 'download', 'replace', 'grab_release', 'plex_refresh', 'seerr_sync', 'choose', 'update_check', 'update_apply']),
+    action: z.enum(['subtitles', 'download', 'replace', 'blocklist', 'grab_release', 'plex_refresh', 'seerr_sync', 'choose', 'update_check', 'update_apply']),
     kind: z.enum(['series', 'movie']).optional().describe('For download or subtitles: series or movie, to tell apart two items with one title'),
     season: z.number().int().min(0).max(100).optional().describe('For download of a show: the season number. Leave out for a movie or the whole show.'),
     question: z.string().min(3).max(200).optional().describe('For choose: the question to put on the card'),
@@ -70,7 +71,8 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
   return {
     name: PROPOSE_TOOL,
     description:
-      'Propose an action. For subtitles, download, grab_release, plex_refresh, replace and update_apply this only asks the user to confirm and does not run it. Use action "download" with a title (and season for a show) when the user asks to get, grab, download or find episodes or a movie. ' +
+      'Propose an action. For subtitles, download, blocklist, grab_release, plex_refresh, replace and update_apply this only asks the user to confirm and does not run it. Use action "download" with a title (and season for a show) when the user asks to get, grab, download or find episodes or a movie. ' +
+      'Use action "blocklist" with a title when a download of it is stalled, failed or blocked at import and the user wants it replaced. It removes only the items the app reports as failing, then the app searches again. ' +
       'Use action "grab_release" with a title when the user says a MOVIE is stuck because its releases have too few seeders. It grabs the one release held back only by the seeder minimum, and tracerr refuses any other case. ' +
       'Use action "plex_refresh" with a title when the user says a title is in Radarr or Sonarr but Plex does not show it. It scans that library section on both Plex servers and deletes nothing. ' +
       'Use action "seerr_sync" (no title) when a title is in Plex and playable but seerr shows it as missing or partially available. It starts seerr\'s availability sync, which re-reads Plex, and deletes nothing. ' +
@@ -94,7 +96,7 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
         const proposal: Proposal = { action: 'seerr_sync', preview: preview.slice(0, 300), label: "Run seerr's availability sync", confirm: true };
         return { source: "seerr: the availability-sync job is idle", data: { proposal, pending: "Nothing has run. A Confirm button appears under your reply. Reply in one short line that says Confirm starts seerr's availability sync, which re-reads Plex, and that it starts the sync and does not wait for it. Do not repeat this note." } };
       }
-      if (action === 'download' || action === 'subtitles' || action === 'replace' || action === 'plex_refresh' || action === 'grab_release') {
+      if (action === 'download' || action === 'subtitles' || action === 'replace' || action === 'plex_refresh' || action === 'grab_release' || action === 'blocklist') {
         if (!title) throw new LabToolError(`request_action: ${action} needs a title`);
         if (!bazarr) throw new LabToolError('request_action: the library list is not configured on this host, so a title cannot be resolved');
         const reply = (m: Item) =>
@@ -102,6 +104,8 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
             ? `Search subtitles for the ${m.kind} ${m.title}`
             : action === 'plex_refresh'
               ? `Refresh Plex for the ${m.kind} ${m.title}`
+            : action === 'blocklist'
+              ? `Replace the failing downloads of ${m.title}`
             : action === 'grab_release'
               ? `Grab the held release of the movie ${m.title}`
             : action === 'replace'
@@ -147,6 +151,13 @@ export function proposeActionTool(bazarr: BazarrConfig | undefined, tracerr?: Tr
           const preview = await refreshPlexViaTracerr(tracerr, section, { dryRun: true });
           const proposal: Proposal = { action: 'plex_refresh', section, title: m.title, preview: preview.slice(0, 300), label: `Refresh the Plex ${section} library for ${m.title}`, confirm: true };
           return { source: `library: one ${m.kind} matched "${title.slice(0, 60)}"`, data: { proposal, pending: 'Nothing has run. A Confirm button appears under your reply. Reply in one short line that names the title and says Confirm scans the whole library section on both Plex servers. Do not repeat this note.' } };
+        }
+        if (action === 'blocklist') {
+          if (!tracerr) throw new LabToolError('request_action: tracerr is not configured on this host, so a download cannot be blocklisted');
+          // The dry run names the failing items, so the card says what Confirm will remove. A refusal throws here, before any card.
+          const b = await previewBlocklistViaTracerr(tracerr, m.title);
+          const proposal: Proposal = { action: 'blocklist', title: m.title, queueIds: b.queueIds, preview: b.text.slice(0, 400), label: `Replace the failing downloads of ${m.title}`, confirm: true };
+          return { source: `library: one ${m.kind} matched "${title.slice(0, 60)}"`, data: { proposal, pending: 'Nothing has run. A Confirm button appears under your reply. Reply in one short line that names the title and says Confirm removes its failing downloads and searches again. Do not repeat this note.' } };
         }
         if (action === 'grab_release') {
           if (!tracerr) throw new LabToolError('request_action: tracerr is not configured on this host, so a release cannot be grabbed');

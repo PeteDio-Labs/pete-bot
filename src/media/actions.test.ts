@@ -355,3 +355,19 @@ describe('grab_release proposals', () => {
     expect(out.map((x) => x.action)).toEqual(['grab_release']);
   });
 });
+
+describe('blocklist proposals', () => {
+  const p = { action: 'blocklist' as const, title: 'The Runner', queueIds: [5, 12], preview: 'Dry run: would remove and blocklist 2 release(s)', label: 'l', confirm: true as const };
+  it('runs a confirmed blocklist with the card\'s queue ids and says a failure', async () => {
+    const media = { url: 'http://x', token: 't', timeoutMs: 1000 };
+    let got: unknown;
+    expect(await runProposal(p, { media, blocklist: async (_t, target) => { got = target; return { kind: 'done', message: 'removed' }; } })).toEqual({ kind: 'text', ok: true, text: 'The Runner: removed' });
+    expect(got).toEqual({ queueIds: [5, 12] });
+    const bad = await runProposal(p, { media, blocklist: async () => ({ kind: 'failed', reason: 'set changed' }) });
+    expect(bad.kind === 'text' && !bad.ok && bad.text).toContain('set changed');
+  });
+  it('keeps a valid proposal and drops one with no ids, too many ids or a non-integer id', () => {
+    const out = parseProposals([p, { ...p, queueIds: [] }, { ...p, queueIds: [1, 2, 3, 4, 5, 6] }, { ...p, queueIds: ['x'] }]);
+    expect(out.map((x) => x.action)).toEqual(['blocklist']);
+  });
+});

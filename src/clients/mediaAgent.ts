@@ -99,6 +99,8 @@ export function parseProposals(raw: unknown): Proposal[] {
     } else if (p.action === 'replace' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && Number.isInteger(p.fileId) && Number.isInteger(p.grabId) && typeof p.release === 'string' && p.release) {
       // The title is the exact string the dry run resolved: never shortened, only display text is.
       out.push({ action: 'replace', title: p.title, ...(Number.isInteger(p.year) ? { year: p.year as number } : {}), fileId: p.fileId as number, grabId: p.grabId as number, file: typeof p.file === 'string' ? p.file : null, release: p.release, label, confirm: true });
+    } else if (p.action === 'blocklist' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && Array.isArray(p.queueIds) && p.queueIds.length >= 1 && p.queueIds.length <= 5 && p.queueIds.every((n) => Number.isInteger(n)) && typeof p.preview === 'string') {
+      out.push({ action: 'blocklist', title: p.title, queueIds: p.queueIds as number[], preview: p.preview.slice(0, 400), label, confirm: true });
     } else if (p.action === 'grab_release' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && typeof p.guid === 'string' && p.guid && p.guid.length <= 500 && Number.isInteger(p.indexerId) && typeof p.release === 'string' && p.release && Number.isInteger(p.seeders)) {
       out.push({ action: 'grab_release', title: p.title, guid: p.guid, indexerId: p.indexerId as number, release: p.release, seeders: p.seeders as number, label, confirm: true });
     } else if (p.action === 'plex_refresh' && (p.section === 'Movies' || p.section === 'TV Shows') && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200) {
@@ -223,6 +225,35 @@ export async function actGrabRelease(
       method: 'POST',
       headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ action: 'grab_release', title, guid: target.guid, indexerId: target.indexerId }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    });
+  } catch (err) {
+    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+  }
+  let body: { ok?: unknown; message?: unknown; error?: unknown };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+  }
+  if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
+  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+}
+
+/** Asks lab-agent to blocklist the failing downloads of one title after a Confirm tap. */
+export async function actBlocklist(
+  title: string,
+  target: { queueIds: number[] },
+  cfg: MediaClientConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ActOutcome> {
+  if (!cfg.token) return { kind: 'not-configured' };
+  let res: Response;
+  try {
+    res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
+      body: JSON.stringify({ action: 'blocklist', title, queueIds: target.queueIds }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {
