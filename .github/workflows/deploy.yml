@@ -367,6 +367,23 @@ jobs:
           ignoreNotFound: true
           secrets: |
             kv/data/services/llm-gateway ask_token | LLM_GATEWAY_TOKEN
+
+      # The gateway's Vault login (llm-gateway#5), in its own step. ignoreNotFound covers a missing path and not a missing
+      # field inside a path that exists, so these two fields, absent until Pedro runs seed-llm-gateway-anthropic.sh, must not
+      # share a step with ask_token: a refused read here would otherwise export nothing and fail every deploy.
+      - name: Vault — the llm-gateway Vault login, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
             kv/data/services/llm-gateway vault_role_id | LLM_GATEWAY_VAULT_ROLE_ID
             kv/data/services/llm-gateway vault_secret_id | LLM_GATEWAY_VAULT_SECRET_ID
 
