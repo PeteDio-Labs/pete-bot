@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           repository: PeteDio-Labs/llm-gateway
-          ref: 78a4abee3ace26d90b11e288a3d55d32fb7c7bfc
+          ref: 599eae759330d74940732a0864532b04fb50017b
           path: llm
 
       - uses: oven-sh/setup-bun@v2
@@ -368,6 +368,25 @@ jobs:
           secrets: |
             kv/data/services/llm-gateway ask_token | LLM_GATEWAY_TOKEN
 
+      # The gateway's Vault login (llm-gateway#5), in its own step. ignoreNotFound covers a missing path and not a missing
+      # field inside a path that exists, so these two fields, absent until Pedro runs seed-llm-gateway-anthropic.sh, must not
+      # share a step with ask_token: a refused read here would otherwise export nothing and fail every deploy.
+      - name: Vault — the llm-gateway Vault login, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/llm-gateway vault_role_id | LLM_GATEWAY_VAULT_ROLE_ID ;
+            kv/data/services/llm-gateway vault_secret_id | LLM_GATEWAY_VAULT_SECRET_ID
+
       # No long-lived key. The job signs a fresh ed25519 key as the Vault SSH role `deploy-pete-bot`:
       # a 30-minute certificate that opens root on 237 only, and only from the runners
       # (petedio-iac vault-config/ssh.tf, docs/runbooks/host-deploys.md). Vault revokes the token as
@@ -456,6 +475,10 @@ jobs:
               "media_doctor_binary_src":    "/src/dist/media-doctor" if os.environ.get("DOCTOR_TOKEN") else "",
               "llm_gateway_ask_token":      os.environ.get("LLM_GATEWAY_TOKEN", ""),
               "llm_gateway_binary_src":     "/llm/dist/petedio-llm" if os.environ.get("LLM_GATEWAY_TOKEN") else "",
+              # Both empty keeps the hosted Anthropic lanes off. With both set, the play turns the flag on and the
+              # gateway reads the Anthropic key from Vault itself (llm-gateway#5). The play refuses one without the other.
+              "llm_gateway_vault_role_id":   os.environ.get("LLM_GATEWAY_VAULT_ROLE_ID", ""),
+              "llm_gateway_vault_secret_id": os.environ.get("LLM_GATEWAY_VAULT_SECRET_ID", ""),
               "ansible_ssh_private_key_file": "/key",
           }, open(os.environ["OUT"], "w"))
           PY
