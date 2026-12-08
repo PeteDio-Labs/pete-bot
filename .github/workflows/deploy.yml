@@ -384,7 +384,7 @@ jobs:
           exportToken: false
           ignoreNotFound: true
           secrets: |
-            kv/data/services/llm-gateway vault_role_id | LLM_GATEWAY_VAULT_ROLE_ID
+            kv/data/services/llm-gateway vault_role_id | LLM_GATEWAY_VAULT_ROLE_ID ;
             kv/data/services/llm-gateway vault_secret_id | LLM_GATEWAY_VAULT_SECRET_ID
 
       # No long-lived key. The job signs a fresh ed25519 key as the Vault SSH role `deploy-pete-bot`:
