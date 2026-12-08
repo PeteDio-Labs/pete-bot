@@ -38,4 +38,20 @@ describe('check_http', () => {
     const r = await callTool(tool, { url: 'https://pdlab.dev/' });
     expect(r.ok).toBe(false);
   });
+  test('refuses ports, userinfo, other schemes and look-alike hosts before any request', async () => {
+    let called = 0;
+    const tool = httpProbeTool({ fetch: (async () => { called++; return new Response(); }) as unknown as typeof fetch });
+    for (const url of [
+      'http://192.168.50.223:8200/',
+      'https://pdlab.dev:8443/',
+      'https://user:pw@pdlab.dev/',
+      'ftp://pdlab.dev/',
+      'https://pdlab.dev./',
+      'http://[::1]/',
+    ]) {
+      const r = await callTool(tool, { url });
+      expect(r.ok).toBe(false);
+    }
+    expect(called).toBe(0);
+  });
 });

@@ -8,6 +8,7 @@
  * ⚠ ALLOWLISTED HOSTS ONLY. The host must be `pdlab.dev`, a subdomain of it, or an address in
  * 192.168.50.0/24. Anything else is refused before a request leaves, so the tool cannot reach the
  * internet at large, the cloud metadata address or another private range.
+ * ⚠ DEFAULT PORTS ONLY, so the tool is not a port scanner for the LAN's admin interfaces.
  * ⚠ GET or HEAD only, no redirect followed (the redirect target is reported), no credential sent.
  * ⚠ A refused connection or a timeout is an error, never an empty success.
  */
@@ -45,6 +46,7 @@ export function httpProbeTool(cfg: HttpProbeConfig = {}): LabTool<typeof input> 
       const u = new URL(url);
       if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new LabToolError('check_http reads only http and https URLs');
       if (u.username || u.password) throw new LabToolError('check_http refuses a URL with credentials');
+      if (u.port !== '') throw new LabToolError('check_http reads only the default ports, 80 and 443');
       if (!hostAllowed(u.hostname)) throw new LabToolError(`check_http refuses ${u.hostname}: allowed hosts are pdlab.dev, its subdomains and 192.168.50.x`);
       const start = Date.now();
       let res: Response;
