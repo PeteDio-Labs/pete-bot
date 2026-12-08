@@ -352,6 +352,13 @@ Phase 1 adds three tools to the library for both doors:
 `LAB_VAULT_TOKEN` and `LAB_VAULT_CA_FILE` are required even while the MCP door is off, so
 `lab-agent` starts only after `PET-670`'s seed script has minted that token.
 
+The lab MCP serves two more reads that the `/lab` loop does not:
+
+| Tool | Reads |
+|---|---|
+| `check_http` | One GET or HEAD request to `pdlab.dev`, a subdomain or `192.168.50.x`: status, timing and a few headers. It returns no body and follows no redirect |
+| `get_now_playing` | tracerr's Plex read: who is watching. It gates Plex patching (`PET-815`). It needs the tracerr token |
+
 ## Quick start
 
 ```bash
