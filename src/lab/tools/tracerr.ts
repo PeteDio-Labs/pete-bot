@@ -329,3 +329,44 @@ export async function grabReleaseViaTracerr(cfg: TracerrConfig, title: string, t
   if (!/^Radarr accepted: grabbed/.test(text)) throw new LabToolError(`tracerr did not grab the release: ${text.slice(0, 400)}`);
   return text.slice(0, 600);
 }
+
+/** What tracerr's dry run of `request_blocklist` names, carried into the confirmed call so a card cannot remove items it did not show. */
+export interface BlocklistPreview {
+  text: string;
+  queueIds: number[];
+}
+
+/**
+ * The dry run of `request_blocklist`: nothing changes. The reply names the failing queue items of one title and ends
+ * with a DETAILS line of JSON; a reply without it is refused, so no card is built without the ids it needs.
+ */
+export async function previewBlocklistViaTracerr(cfg: TracerrConfig, title: string): Promise<BlocklistPreview> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  const text = await tracerrWrite(cfg, 'request_blocklist', { title, dry_run: true }, 'blocklist');
+  if (!/^Dry run: would remove and blocklist/i.test(text)) throw new LabToolError(`tracerr would not blocklist: ${text.slice(0, 300)}`);
+  const m = /\nDETAILS (\{.*\})\s*$/s.exec(text);
+  let d: { queue_ids?: unknown } = {};
+  try {
+    d = m ? JSON.parse(m[1]!) : {};
+  } catch {
+    // fall through to the refusal below
+  }
+  const ids = d.queue_ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 5 || !ids.every((n) => Number.isInteger(n))) {
+    throw new LabToolError('tracerr answered the dry run without the queue ids, so no card is offered');
+  }
+  return { text: text.slice(0, text.indexOf('\nDETAILS')).slice(0, 1200), queueIds: ids as number[] };
+}
+
+/**
+ * The write lab-agent sends to tracerr after you tapped Confirm: `request_blocklist` removes the failing queue items of ONE
+ * title from qBittorrent and blocklists their releases, so the app searches again. It names the queue ids the card showed;
+ * tracerr refuses when the failing set changed, and only a reply that says it accepted removal counts as done.
+ */
+export async function blocklistViaTracerr(cfg: TracerrConfig, title: string, queueIds: number[]): Promise<string> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  if (queueIds.length === 0 || queueIds.length > 5 || !queueIds.every((n) => Number.isInteger(n))) throw new LabToolError('tracerr: a blocklist needs the queue ids from the dry run');
+  const text = await tracerrWrite(cfg, 'request_blocklist', { title, expect_queue_ids: queueIds, dry_run: false }, 'blocklist');
+  if (!/accepted removal and blocklisting of [1-9]/.test(text)) throw new LabToolError(`tracerr did not blocklist the release: ${text.slice(0, 400)}`);
+  return text.slice(0, 600);
+}

@@ -12,7 +12,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import { actDownload, actGrabRelease, actMedia, actPlexRefresh, actReplace, actSeerrSync, type MediaClientConfig } from '../clients/mediaAgent.js';
+import { actBlocklist, actDownload, actGrabRelease, actMedia, actPlexRefresh, actReplace, actSeerrSync, type MediaClientConfig } from '../clients/mediaAgent.js';
 import { runUpdate } from '../clients/githubActions.js';
 import type { UpdateOutcome } from '../clients/githubActions.js';
 import type { Proposal } from '../lab/tools/propose.js';
@@ -94,6 +94,7 @@ export interface RunDeps {
   plexRefresh?: typeof actPlexRefresh;
   seerrSync?: typeof actSeerrSync;
   grabRelease?: typeof actGrabRelease;
+  blocklist?: typeof actBlocklist;
   update?: typeof runUpdate;
   media: MediaClientConfig;
   onStarted?: (url: string) => Promise<void>;
@@ -108,6 +109,12 @@ export async function runProposal(p: Proposal, deps: RunDeps): Promise<ProposalR
     return { kind: 'text', ok: false, text: `The subtitle search did not run: ${out.reason.slice(0, 300)}` };
   }
   if (p.action === 'choose') return { kind: 'text', ok: false, text: 'A clarification card has no action to run.' };
+  if (p.action === 'blocklist') {
+    const out = await (deps.blocklist ?? actBlocklist)(p.title, { queueIds: p.queueIds }, deps.media);
+    if (out.kind === 'done') return { kind: 'text', ok: true, text: `${p.title}: ${out.message}` };
+    if (out.kind === 'not-configured') return { kind: 'text', ok: false, text: 'The media assistant is not configured on this host (`LAB_ASK_TOKEN` is empty). Nothing ran.' };
+    return { kind: 'text', ok: false, text: `The blocklist did not run: ${out.reason.slice(0, 300)}` };
+  }
   if (p.action === 'grab_release') {
     const out = await (deps.grabRelease ?? actGrabRelease)(p.title, { guid: p.guid, indexerId: p.indexerId }, deps.media);
     if (out.kind === 'done') return { kind: 'text', ok: true, text: `${p.title}: ${out.message}` };
