@@ -9,10 +9,12 @@
     "start": "bun dist/index.js",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "replay": "bun run src/lab/machine/replay/run.ts",
     "lint": "eslint src/",
     "clean": "rm -rf dist",
     "test": "bun test",
     "build:binary": "bun build src/index.ts --compile --target=bun-linux-x64 --outfile dist/pete-bot",
+    "build:doctor-binary": "bun build src/doctor/main.ts --compile --target=bun-linux-x64 --outfile dist/media-doctor",
     "build:lab-binary": "bun build src/lab/main.ts --compile --target=bun-linux-x64 --outfile dist/lab-agent"
   },
   "dependencies": {

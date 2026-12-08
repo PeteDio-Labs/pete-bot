@@ -6,7 +6,7 @@
  * sections, then what was read (`readout()`). A `*Blocks` function returns those blocks one by one, so the page can replace
  * only a block whose text changed. The `*View` function of the same name joins them.
  */
-import { bars, barsKey, chartTable, disclosure, kicker, list, meter, meters, readout, row, statusTile, strip, switchCard, uptime, verdict, esc, type TileState } from 'toonish-ui/markup';
+import { appbar, bars, barsKey, brief, button, cells, chartTable, cycle, disclosure, kicker, list, meter, meters, readout, row, statusRow, statusTile, strip, switchCard, uptime, verdict, esc, type TileState } from 'toonish-ui/markup';
 import { ageText, backupState, isFresh, STALE_MS, healthOf, sortFindings, switchState, type DashboardData, type Health, type ServiceRow } from './model.ts';
 
 /** The question each tab answers. It is the tab panel's heading. */
@@ -72,6 +72,8 @@ export interface ActItem {
   step: string;
   since?: string;
   note?: string;
+  /** The service or guest the item is about, so Now can draw its small picture. */
+  subject?: string;
   button: string;
 }
 
@@ -87,7 +89,7 @@ export function actItems(d: DashboardData, now: number): ActItem[] {
     const side = s.active === 'lab' ? s.lab : s.cloud;
     if (healthOf(side, now) !== 'down') continue;
     const can = switchState(s, now).allowed;
-    out.push({ state: 'down', kind: 'SERVICE', title: `${s.name} is down ${s.active === 'lab' ? 'in the Lab' : 'on cloud'}, the side that serves`, why: side?.detail ? `The watchdog read: ${side.detail}.` : 'The watchdog reported it down.', step: can ? 'It can switch sides now.' : 'It cannot switch sides now. Services says why.', since: side?.checkedAt, button: tabLink('services') });
+    out.push({ state: 'down', kind: 'SERVICE', title: `${s.name} is down ${s.active === 'lab' ? 'in the Lab' : 'on cloud'}, the side that serves`, why: side?.detail ? `The watchdog read: ${side.detail}.` : 'The watchdog reported it down.', step: can ? 'It can switch sides now.' : 'It cannot switch sides now. Services says why.', since: side?.checkedAt, subject: s.name, button: tabLink('services') });
   }
   if (needsRead) for (const n of d.needs) out.push({ state: 'warn', kind: 'CARD', title: n.title, why: n.why || 'No reason was given.', step: n.step, since: n.since, button: labLink() });
   // A down alert that triage turned into a card is already above as that card, when the cards were read.
@@ -105,7 +107,7 @@ export function actItems(d: DashboardData, now: number): ActItem[] {
       const st = backupState(b, now);
       // A card that names the guest's backup already carries this, with its step.
       if (st === 'ok' || (needsRead && d.needs.some((n) => cardCovers(n.title, b.guest)))) continue;
-      out.push({ state: st, kind: 'BACKUP', title: b.lastGood ? `${b.guest}: the last good backup was ${ageText(b.lastGood, now)}` : `${b.guest} has no good backup on record`, why: b.detail || 'The nightly backup has not finished in time.', step: 'Run the backup job again, then check the free space on the backup store.', since: b.lastGood ?? undefined, button: labLink() });
+      out.push({ state: st, kind: 'BACKUP', title: b.lastGood ? `${b.guest}: the last good backup was ${ageText(b.lastGood, now)}` : `${b.guest} has no good backup on record`, why: b.detail || 'The nightly backup has not finished in time.', step: 'Run the backup job again, then check the free space on the backup store.', since: b.lastGood ?? undefined, subject: b.guest, button: labLink() });
     }
   }
   for (const f of cves) if (!(kevRead && f.kev) && f.fixed && (f.severity === 'critical' || f.severity === 'high')) out.push(cveItem(f, false));
@@ -123,6 +125,10 @@ export interface Attention {
   since?: string;
   /** A short fact for the row's end slot, such as `1 exploited`. */
   fact?: string;
+  /** The service or guest, for the row's small picture. */
+  subject?: string;
+  /** A line for the row, used in place of the first sentence of `why`. */
+  sub?: string;
   tab: Tab;
 }
 
@@ -142,7 +148,7 @@ export function attention(d: DashboardData, now: number): Attention[] {
   };
   let foldedKev = false, foldedRest = false;
   for (const i of items) {
-    if (i.kind !== 'CVE') out.push({ state: i.state, kind: i.kind, title: i.title, why: i.why, step: i.step, since: i.since, tab: i.kind === 'SERVICE' ? 'services' : 'act' });
+    if (i.kind !== 'CVE') out.push({ state: i.state, kind: i.kind, title: i.title, why: i.why, step: i.step, since: i.since, subject: i.subject, tab: i.kind === 'SERVICE' ? 'services' : 'act' });
     else if (i.exploited && !foldedKev) (foldedKev = true), fold(true);
     else if (!i.exploited && !foldedRest) (foldedRest = true), fold(false);
   }
@@ -155,6 +161,7 @@ export function attention(d: DashboardData, now: number): Attention[] {
   if (!d.cve || !cveIsFresh(d, now)) out.push({ state: 'unknown', kind: 'UNREAD', title: d.cve ? 'The CVE report is out of date' : 'The CVE report was not read', why: d.cve ? `The last run was ${ageText(d.cve.checkedAt, now)}.` : 'The feed carried no CVE report.', tab: 'health' });
   else if (!d.cve.kevChecked) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The exploited-vulnerability list was not read', why: 'So no finding is marked as exploited.', tab: 'health' });
   else if (!cveComplete(d.cve)) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The CVE run did not examine everything', why: d.cve.gaps.length ? `${d.cve.gaps.join('; ')}.` : 'It read no host or no package.', tab: 'health' });
+  if (d.unread.includes('llm')) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The model call table was not read', why: 'The feed carried an error or a section that did not parse.', tab: 'health' });
   if (d.unread.includes('backups')) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The backup report was unreadable', why: 'The feed carried one, and it did not parse.', tab: 'health' });
   else if (d.backups && !backupsFresh(d, now)) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The backup report is out of date', why: `It was last read ${ageText(d.backups.checkedAt, now)}.`, tab: 'health' });
   if (!d.plane) out.push({ state: 'unknown', kind: 'UNREAD', title: 'The Plane board was not read', why: 'So it is unknown what waits on you.', tab: 'work' });
@@ -170,6 +177,114 @@ export function attention(d: DashboardData, now: number): Attention[] {
 const checksRead = (d: DashboardData): number => d.alerts.length + d.services.length * 2 + (d.backups?.guests.length ?? 0) + (d.cve ? 1 : 0) + (d.plane ? 1 : 0);
 
 // ---- Now: do I need to do anything? ----
+
+const LEAD: Record<Attention['kind'], string> = { SERVICE: 'Service', CARD: 'Action', ALERT: 'Alert', CVE: 'CVE', BACKUP: 'Backups', PLANE: 'Plane', UNREAD: 'Sources' };
+const STATE_WORD = { down: 'Wrong now', warn: 'Needs you', unknown: 'Not read' } as const;
+const DAY_MS = 86_400_000;
+const shortDate = (iso: string): string => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** The cycle bar for the Plane row, or '' when the feed carried no usable cycle detail. */
+function cycleVisual(d: DashboardData, now: number): string {
+  const det = d.plane?.detail;
+  if (!det || !(det.total > 0) || det.done > det.total) return '';
+  const from = Date.parse(`${det.start.slice(0, 10)}T00:00:00Z`);
+  const to = Date.parse(`${det.end.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return '';
+  const days = Math.round((to - from) / DAY_MS) + 1;
+  const day = Math.min(days, Math.max(1, Math.floor((now - from) / DAY_MS) + 1));
+  return cycle({ label: d.plane?.cycle || 'Cycle', done: det.done, total: det.total, day, days, from: shortDate(det.start), to: shortDate(det.end) });
+}
+
+/** The small picture at the end of a row: backup cells, every probe, every alert, or the cycle bar. */
+function visualFor(a: Attention, d: DashboardData, now: number): string {
+  if (a.kind === 'BACKUP' && d.backups?.guests.length) return cells({ label: 'Backups', cells: d.backups.guests.slice(0, 60).map((g) => (backupState(g, now) === 'ok' ? 'ok' : 'down')) });
+  if (a.kind === 'SERVICE' && d.services.length) return cells({ label: 'Probes', cells: d.services.flatMap((s) => [healthOf(s.lab, now), healthOf(s.cloud, now)]).slice(0, 60) });
+  if (a.kind === 'ALERT' && d.alerts.length) return cells({ label: 'Alerts', cells: d.alerts.slice(0, 60).map((x) => (x.state === 'down' ? 'down' : 'ok')) });
+  if (a.kind === 'PLANE') return cycleVisual(d, now);
+  return '';
+}
+
+const svg = (d: string): string => `<svg viewBox="0 0 24 24" focusable="false">${d.replace(/STROKE/g, 'fill="none" stroke="#0a0a1f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"')}</svg>`;
+/** One tile per kind, so a row says what it is before you read it. Drawn here from plain paths: the kit checks that each is one svg of drawing elements. */
+const ICON: Record<Attention['kind'], { svg: string; tone: 'red' | 'yellow' | 'blue' | 'violet' | 'mist' }> = {
+  SERVICE: { svg: svg('<rect x="3" y="4" width="18" height="6" rx="2" STROKE/><rect x="3" y="14" width="18" height="6" rx="2" STROKE/><path d="M7 7h.01M7 17h.01" STROKE/>'), tone: 'blue' },
+  CARD: { svg: svg('<rect x="5" y="4" width="14" height="17" rx="2" STROKE/><path d="M9 4h6v3H9zM9 12h6M9 16h4" STROKE/>'), tone: 'blue' },
+  ALERT: { svg: svg('<path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4" STROKE/>'), tone: 'yellow' },
+  CVE: { svg: svg('<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" STROKE/><path d="M12 8v5M12 16h.01" STROKE/>'), tone: 'yellow' },
+  BACKUP: { svg: svg('<ellipse cx="12" cy="6" rx="8" ry="3" STROKE/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6" STROKE/>'), tone: 'red' },
+  PLANE: { svg: svg('<circle cx="12" cy="12" r="8" STROKE/><path d="M12 7v5l3 2" STROKE/>'), tone: 'violet' },
+  UNREAD: { svg: svg('<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" STROKE/><path d="M4 4l16 16" STROKE/>'), tone: 'mist' },
+};
+
+/** The first sentence of a line, cut to fit a phone row. A row says what is wrong; the tab it opens says how to fix it. */
+const short = (text: string, max = 80): string => {
+  const first = text.split(/(?<=[.!?])\s/)[0]!.trim();
+  return first.length <= max ? first : `${first.slice(0, max - 1).trimEnd()}…`;
+};
+
+/** A short age for a row's state line and the header: `60 s`, `5 min`, `3 h`, `2 d`. */
+function shortAge(iso: string, now: number): string {
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return 'at an unknown time';
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 90) return `${s} s`;
+  const m = Math.round(s / 60);
+  if (m < 90) return `${m} min`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h} h` : `${Math.round(h / 24)} d`;
+}
+
+/**
+ * One row of Now. The state line carries the age, so a row has no fourth line. A row that needs Pedro carries one blue
+ * button. A source that was not read has no button: the whole row links to the tab that says why.
+ */
+function nowRow(a: Attention, d: DashboardData, now: number): string {
+  const unread = a.state === 'unknown';
+  const tail = a.since ? `${shortAge(a.since, now)} ago` : a.fact;
+  const visual = visualFor(a, d, now);
+  // A row with a picture says what the picture counts, in the end column. The age stays in the state line.
+  let count: string | undefined;
+  if (visual && a.kind === 'SERVICE') {
+    const probes = d.services.flatMap((s) => [healthOf(s.lab, now), healthOf(s.cloud, now)]);
+    count = `${probes.filter((h) => h === 'ok').length} of ${probes.length} ok`;
+  } else if (visual && a.kind === 'ALERT') count = `${d.alerts.filter((x) => x.state === 'down').length} of ${d.alerts.length} down`;
+  else if (visual && a.kind === 'BACKUP' && d.backups) count = `${d.backups.guests.filter((g) => backupState(g, now) === 'ok').length} of ${d.backups.guests.length} good`;
+  const stateTail = visual && count ? (a.since ? `${shortAge(a.since, now)} ago` : undefined) : tail;
+  const base = { state: a.state, lead: LEAD[a.kind], stateText: [STATE_WORD[a.state], stateTail].filter(Boolean).join(' · '), title: a.title, sub: a.sub ?? (unread ? undefined : short(a.why)), icon: ICON[a.kind].svg, iconTone: ICON[a.kind].tone, visual: visual || undefined, fact: count };
+  if (unread) return statusRow({ ...base, href: `#${a.tab}` });
+  const lab = a.kind === 'CARD' || a.kind === 'ALERT' || a.kind === 'CVE' || a.kind === 'BACKUP';
+  return statusRow({ ...base, action: button({ label: lab ? 'Open lab actions' : `Open ${TAB_LABEL[a.tab]}`, href: lab ? LAB_ACTIONS : `#${a.tab}`, direction: 'next', cls: 'dash-btn' }) });
+}
+
+/** Rows that say the same thing fold into one: three down alerts are one row, and every source not read is one row. */
+function rowsFor(act: Attention[], unread: Attention[]): { act: Attention[]; unread: Attention[] } {
+  const alerts = act.filter((a) => a.kind === 'ALERT');
+  const folded: Attention[] = [];
+  let done = false;
+  for (const a of act) {
+    if (a.kind !== 'ALERT' || alerts.length < 2) folded.push(a);
+    else if (!done) {
+      done = true;
+      const oldest = alerts.map((x) => x.since).filter((x): x is string => !!x).sort()[0];
+      folded.push({ state: alerts.some((x) => x.state === 'down') ? 'down' : 'warn', kind: 'ALERT', title: `${alerts.length} alerts are down`, why: alerts.map((x) => x.title.replace(/ is down$/, '')).join(', '), since: oldest, tab: 'act' });
+    }
+  }
+  const gathered: Attention[] = unread.length < 2 ? unread : [{ state: 'unknown', kind: 'UNREAD', title: `${unread.length} sources were not read`, why: '', sub: unread.map((x) => x.title.replace(/^The /, '').replace(/ (was|were) not read$| has no fresh reading$| is out of date$/, '')).join('; ') + '.', tab: unread.every((x) => x.tab === unread[0]!.tab) ? unread[0]!.tab : 'health' }];
+  return { act: folded, unread: gathered };
+}
+
+/** What the app bar's pill says: how many things need Pedro, or that the answer is not an all clear. */
+export function barState(d: DashboardData, now: number): { text: string; tone: TileState } {
+  const all = attention(d, now);
+  const act = all.filter((a) => a.state !== 'unknown');
+  if (act.length) return { text: `${act.length} ${act.length === 1 ? 'needs' : 'need'} you`, tone: act.some((a) => a.state === 'down') ? 'down' : 'warn' };
+  if (all.length) return { text: 'Partly read', tone: 'unknown' };
+  return { text: 'All clear', tone: 'ok' };
+}
+
+/** The page's header: logo tile, title, when the feed was read, and the pill. */
+export const topBar = (d: DashboardData | null, now: number): string =>
+  appbar({ title: 'Lab dashboard', sub: d ? `Read ${shortAge(d.generatedAt, now)} ago` : 'PeteDio Labs', state: d ? barState(d, now) : undefined, cls: 'dash-appbar' });
 
 /** One plain line about the staging box, before what was read. Drawn only when the feed carries the clock. A stop by the limit is not "down". */
 function stagingLine(d: DashboardData, now: number): string[] {
@@ -193,28 +308,25 @@ export function nowBlocks(d: DashboardData, now: number): string[] {
 
 function nowCore(d: DashboardData, now: number): string[] {
   const all = attention(d, now);
-  const act = all.filter((a) => a.state !== 'unknown');
+  // Worst first: a thing that is wrong now sits above a thing that needs a step. Array.sort is stable, so each group keeps its order.
+  const act = all.filter((a) => a.state !== 'unknown').sort((x, y) => Number(y.state === 'down') - Number(x.state === 'down'));
   const unread = all.filter((a) => a.state === 'unknown');
   const read = readout(`Read ${plural(checksRead(d), 'check')}, ${ageText(d.generatedAt, now)}: ${plural(d.alerts.length, 'alert')}, ${plural(d.services.length * 2, 'probe')}${d.backups ? `, ${plural(d.backups.guests.length, 'backup record')}` : ''}${d.cve ? ', the CVE report' : ''}${d.plane ? ', the Plane board' : ''}. Source: ${d.source}.`);
-  const row = (a: Attention, i: number, open: boolean): string =>
-    disclosure({
-      id: `now-${i}`, tone: ({ down: 'red', warn: 'yellow', unknown: 'mist' } as const)[a.state], lead: a.state === 'unknown' ? a.kind : `${i + 1} ${a.kind}`, title: a.title, sub: a.why, note: a.since ? ageText(a.since, now) : a.fact ?? TAB_LABEL[a.tab], native: true, open,
-      panel: (a.step ? kv([['Do this', a.step]]) : '') + tabLink(a.tab),
-    });
-  const unreadSection = (num: string): string[] => (unread.length ? [section(num, 'Not read', list(unread.map((a, i) => row(a, act.length + i, false)), { label: 'Sources that were not read' }))] : []);
+  const rows = rowsFor(act, unread);
+  const unreadSection = (num: string): string[] => (unread.length ? [section(num, 'Not read', list(rows.unread.map((a) => nowRow(a, d, now)), { label: 'Sources that were not read' }))] : []);
   if (act.length) {
     const worst = act.find((a) => a.state === 'down') ?? act[0]!;
-    const answer = verdict({
-      state: worst.state, stateText: worst.state === 'down' ? 'Wrong now' : 'Needs you',
+    const answer = brief({
+      state: worst.state, stateText: STATE_WORD[worst.state], palette: 'ink', count: `${act.length}!`,
       title: act.length === 1 ? worst.title : `${act.length} things need you`,
       body: act.length === 1 ? worst.step ?? worst.why : `Start with: ${act[0]!.title}.`,
     });
-    return [answer, section('01', 'In this order', list(act.map((a, i) => row(a, i, i === 0)), { label: 'What needs you, in order' })), ...unreadSection('02'), read];
+    return [answer, section('01', 'Worst first', list(rows.act.map((a) => nowRow(a, d, now)), { label: 'What needs you, worst first' })), ...unreadSection('02'), read];
   }
-  if (liveUnread(d, now, 'needs')) return [verdict({ state: 'unknown', title: 'It is unknown whether anything needs you', body: 'The list of items that need you was not read in full, or it is out of date.' }), ...unreadSection('01'), read];
-  if (liveUnread(d, now, 'alerts')) return [verdict({ state: 'unknown', title: 'No action card, but the alert list was not read in full', body: 'So it is unknown whether anything is wrong.' }), ...unreadSection('01'), read];
-  if (unread.length) return [verdict({ state: 'unknown', stateText: 'Partly read', title: 'Nothing needs you in what was read', body: `${plural(unread.length, 'source was', 'sources were')} not read, so this is not an all clear.` }), ...unreadSection('01'), read];
-  return [verdict({ state: 'ok', stateText: 'All clear', title: 'Nothing needs you', body: `Read ${plural(checksRead(d), 'check')}, ${ageText(d.generatedAt, now)}.` }), read];
+  if (liveUnread(d, now, 'needs')) return [brief({ state: 'unknown', title: 'It is unknown whether anything needs you', body: 'The list of items that need you was not read in full, or it is out of date.' }), ...unreadSection('01'), read];
+  if (liveUnread(d, now, 'alerts')) return [brief({ state: 'unknown', title: 'No action card, but the alert list was not read in full', body: 'So it is unknown whether anything is wrong.' }), ...unreadSection('01'), read];
+  if (unread.length) return [brief({ state: 'unknown', stateText: 'Partly read', title: 'Nothing needs you in what was read', body: `${plural(unread.length, 'source was', 'sources were')} not read, so this is not an all clear.` }), ...unreadSection('01'), read];
+  return [brief({ state: 'ok', stateText: 'All clear', title: 'Nothing needs you', body: `Read ${plural(checksRead(d), 'check')}, ${ageText(d.generatedAt, now)}.` }), read];
 }
 export const nowView = (d: DashboardData, now: number): string => nowBlocks(d, now).join('');
 
@@ -310,6 +422,13 @@ export function healthBlocks(d: DashboardData, now: number): string[] {
     const rows = [...b.guests].sort((x, y) => rank[backupState(x, now)] - rank[backupState(y, now)]).map((g) => row({ leadTone: backupsFresh(d, now) ? ({ ok: 'blue', warn: 'yellow', down: 'red' } as const)[backupState(g, now)] : 'mist', lead: backupsFresh(d, now) ? word[backupState(g, now)] : 'UNKNOWN', title: g.guest, sub: g.detail || (!backupsFresh(d, now) ? 'The backup report is out of date, so this record may have changed.' : g.lastGood ? `Last good run ${ageText(g.lastGood, now)}.` : 'No good run is on record.'), aside: g.lastGood ? ageText(g.lastGood, now) : 'no good run', dot: backupsFresh(d, now) ? ({ ok: undefined, warn: 'yellow', down: 'red' } as const)[backupState(g, now)] : 'mist' }));
     blocks.push(section(num(), 'Last good backup per guest', list(rows, { label: 'Last good backup per guest' })));
   }
+  const L = d.llm;
+  if (L) {
+    const secs = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
+    const fresh = isFresh(now - Date.parse(L.checkedAt), STALE_MS * 2);
+    const rows = L.rows.map((r) => row({ leadTone: !fresh ? 'mist' : r.result === 'ok' ? 'blue' : 'red', lead: !fresh ? 'UNKNOWN' : r.result === 'ok' ? 'OK' : r.result.replace(/_/g, ' ').toUpperCase(), title: r.caller, sub: `Waited ${secs(r.queueMs)}, ran ${secs(r.latencyMs)}.`, aside: ageText(r.at, now), dot: r.result === 'ok' ? undefined : 'red' }));
+    blocks.push(section(num(), 'Model calls, newest first', rows.length ? list(rows, { label: 'Recent model calls' }) : readout(L.examined === 0 ? 'No model call is on record in the last 24 hours.' : `${plural(L.examined, 'record')} ${L.examined === 1 ? 'was' : 'were'} read and none could be parsed, so the table is unknown, not empty.`)));
+  }
   const c = d.cve;
   if (c && c.findings.length) {
     const short = { critical: 'CRIT', high: 'HIGH', medium: 'MED', low: 'LOW' } as const;
@@ -332,7 +451,7 @@ export function healthBlocks(d: DashboardData, now: number): string[] {
   const gaps = c && c.gaps.length ? ` The CVE run could not examine: ${c.gaps.join('; ')}.` : '';
   const kevNote = c && !c.kevChecked ? ' The exploited-vulnerability list was not read, so no finding is marked as exploited.' : '';
   const capNote = c && c.exploited !== null && c.exploited > c.findings.filter((f) => f.kev).length ? ` The list shows ${plural(c.findings.length, 'finding')}. The run found ${c.exploited} exploited in all, so the list is capped.` : '';
-  blocks.push(readout(`${b ? `Read ${plural(b.guests.length, 'backup record')}, ${ageText(b.checkedAt, now)}.` : 'The feed carried no backup report.'} ${c ? `Read ${c.packages} package versions on ${plural(c.hosts, 'host')} against ${plural(c.advisories, 'advisory', 'advisories')}, ${ageText(c.checkedAt, now)}.${c.notChecked.length ? ` Not checked: ${c.notChecked.join(', ')}.` : ''}${gaps}${kevNote}${capNote}` : 'The CVE report was not read.'} ${notRead}`));
+  blocks.push(readout(`${L ? `Read ${plural(L.examined, 'model call record')} from the gateway log${L.examined >= 200 ? ' (capped at 200, so the 24 hours may hold more)' : ''}, ${L.unparsed ? `${L.unparsed} unreadable, ` : ''}${ageText(L.checkedAt, now)}. Calls store lengths and hashes, never text.` : 'The feed carried no model call table.'} ${b ? `Read ${plural(b.guests.length, 'backup record')}, ${ageText(b.checkedAt, now)}.` : 'The feed carried no backup report.'} ${c ? `Read ${c.packages} package versions on ${plural(c.hosts, 'host')} against ${plural(c.advisories, 'advisory', 'advisories')}, ${ageText(c.checkedAt, now)}.${c.notChecked.length ? ` Not checked: ${c.notChecked.join(', ')}.` : ''}${gaps}${kevNote}${capNote}` : 'The CVE report was not read.'} ${notRead}`));
   return blocks;
 }
 export const healthView = (d: DashboardData, now: number): string => healthBlocks(d, now).join('');
@@ -371,6 +490,24 @@ export function servicesVerdict(d: DashboardData, now: number): string {
   const anyUnknown = blocked.some((x) => healthOf(x.sw.to === 'cloud' ? x.s.cloud : x.s.lab, now) === 'unknown') || !!dropped;
   if (ready.length === 0) return verdict({ state: anyUnknown ? 'unknown' : 'down', stateText: anyUnknown ? undefined : 'Not ready', title: 'No service can switch now', body: `${why.trim()}${pin}${dropped}` });
   return verdict({ state: anyUnknown ? 'unknown' : 'warn', stateText: 'Partly', title: `${ready.length} of ${plural(movable.length, 'movable service')} can switch now`, body: `Ready: ${ready.map((x) => x.s.name).join(', ')}.${why}${pin}${dropped}` });
+}
+
+/** Public sites the lab does not run. A site that did not answer in time, or answers with a login redirect, is unknown, never up. */
+export function sitesBlock(d: DashboardData, now: number): string {
+  if (d.sites.length === 0) return '';
+  const rows = d.sites.map((x) => {
+    const h = healthOf(x.reading, now);
+    const age = x.reading && h !== 'unknown' ? ` · ${shortAge(x.reading.checkedAt, now)} ago` : '';
+    return statusRow({
+      state: h,
+      lead: 'SITE',
+      stateText: `${HEALTH_WORD[h]}${age}`,
+      title: `${x.name}, ${x.env}`,
+      sub: x.reading && h !== 'unknown' ? short(x.reading.detail.replace('the health URL', 'the address')) : 'The address gave no usable reading: it redirected, or the read is out of date.',
+      action: button({ label: 'Open site', href: x.url, direction: 'next', cls: 'dash-btn' }),
+    });
+  });
+  return list(rows, { label: 'Public sites' });
 }
 
 export function watchdogMeters(d: DashboardData, now: number): string {
@@ -518,7 +655,7 @@ export function cveHistoryChart(d: DashboardData): string {
   if (!h) return empty('The CVE history was not read, so there is no chart.');
   if (h.cve.length === 0) return empty('Read 0 days of CVE history.');
   const chart = drawBars(
-    { label: 'Open CVE findings with a fix, per day', columns: h.cve.map((x) => ({ label: shortDay(x.day), segments: [{ value: x.critical, tone: 'red', label: 'critical' }, { value: x.high, tone: 'yellow', label: 'high' }, { value: x.medium, tone: 'violet', label: 'medium' }, { value: x.low, tone: 'hatch', label: 'low' }] })) },
+    { label: 'Open CVE findings, per day', columns: h.cve.map((x) => ({ label: shortDay(x.day), segments: [{ value: x.critical, tone: 'red', label: 'critical' }, { value: x.high, tone: 'yellow', label: 'high' }, { value: x.medium, tone: 'violet', label: 'medium' }, { value: x.low, tone: 'hatch', label: 'low' }] })) },
     [{ label: 'Critical', tone: 'red' }, { label: 'High', tone: 'yellow' }, { label: 'Medium', tone: 'violet' }, { label: 'Low', tone: 'hatch' }],
   );
   return card(chart + chartTable({ caption: 'CVE findings per day', head: ['Day', 'Critical', 'High', 'Medium', 'Low'], rows: h.cve.map((x) => [x.day, String(x.critical), String(x.high), String(x.medium), String(x.low)]) }) + note(`${plural(h.cve.length, 'day')} of CVE counts.`));

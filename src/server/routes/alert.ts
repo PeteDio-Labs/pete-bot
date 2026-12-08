@@ -17,6 +17,7 @@
  * difference between a channel you read and one you mute — and a muted channel is how
  * the outage above reached nobody. alertStore owns the grouping rules.
  */
+import { withRetry } from '../../utils/resilience.js';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import type { Client, DMChannel, EmbedBuilder as Embed } from 'discord.js';
@@ -36,12 +37,20 @@ import {
   discardDown,
   markHoldUp,
   activeHolds,
+  activeBatches,
   setNote,
   type AlertBatch,
 } from '../alertStore.js';
 import { alertDms, alertBatchesOpen, alertDecisions } from '../../metrics/index.js';
 import { scheduleDecider, type MaintenanceDecider } from '../decider.js';
 import { addSample, deadlineMs, stats } from '../baseline.js';
+import { alertShortId, recordAlert, standaloneAlertId } from '../alertLog.js';
+import { TRIAGE_BUSY, triageNote, type Triager } from '../triage.js';
+
+/** Discord refuses an embed description over 4096 characters. Leave room for the code block of a single monitor. */
+const DESCRIPTION_BUDGET = 3800;
+/** Marks a note the model wrote, so the render can drop it first when an incident grows past the budget. */
+const HINT_MARK = 'Suggested by the local model';
 
 // Kuma sends more than this; only these are depended on, and unknown keys are
 // ignored rather than rejected so a Kuma upgrade cannot break alerting.
@@ -91,7 +100,7 @@ function renderBatch(batch: AlertBatch, detail: string, now = Date.now()): Embed
     )
     .setTimestamp(new Date(now));
 
-  const lines = entries.map(([name, state]) => {
+  const line = ([name, state]: (typeof entries)[number], withHints: boolean) => {
     if (state.recoveredAt !== undefined) {
       // PET-436: no DOWN reached this process, so there is no outage length to report.
       if (state.unseenDown) return `🟢 **${name}** — recovered`;
@@ -101,13 +110,33 @@ function renderBatch(batch: AlertBatch, detail: string, now = Date.now()): Embed
     const seconds = Math.max(0, Math.round((now - state.since) / 1000));
     if (seconds >= 60) bits.push(`down for ${humanise(seconds)}`);
     if (state.checks > 1) bits.push(`${state.checks} checks`);
-    return `🔴 **${name}**${bits.length ? ` — ${bits.join(', ')}` : ''}${state.note ? `\n${state.note}` : ''}`;
-  });
+    const note = state.note && (withHints || !state.note.includes(HINT_MARK)) ? state.note : '';
+    return `🔴 **${name}**${bits.length ? ` — ${bits.join(', ')}` : ''}${note ? `\n${note}` : ''}`;
+  };
+  // A model hint is the first thing to go when an incident has too many lines for one embed.
+  let lines = entries.map((e) => line(e, true));
+  if (lines.join('\n').length > DESCRIPTION_BUDGET) lines = entries.map((e) => line(e, false));
 
   // The probe's own message is worth showing for one monitor and unreadable for eight.
   const body = single && detail ? `${lines.join('\n')}\n\`\`\`${detail.slice(0, 900)}\`\`\`` : lines.join('\n');
-  embed.setDescription(body);
+  embed.setDescription(body.slice(0, 4000));
+  // The ID is the same on every edit of this message.
+  embed.setFooter({ text: alertShortId(batch.id) });
   return embed;
+}
+
+/** Log what a batch's message showed, after Discord took it. The probe detail is kept only for one monitor, as the embed does. */
+function recordBatch(batch: AlertBatch, detail: string): void {
+  const names = Object.keys(batch.monitors);
+  const recovered = Object.values(batch.monitors).every((m) => m.recoveredAt !== undefined);
+  recordAlert(recovered ? 'up' : 'down', alertShortId(batch.id), names, names.length === 1 ? detail : '');
+}
+
+/** Footer for an embed that belongs to no batch. The returned function logs it once the DM is out. */
+function stampStandalone(embed: Embed, kind: 'down' | 'up' | 'info', monitor: string, detail: string): () => void {
+  const id = standaloneAlertId(monitor);
+  embed.setFooter({ text: id });
+  return () => recordAlert(kind, id, [monitor], detail);
 }
 
 async function editInPlace(dm: DMChannel, messageId: string, embed: Embed): Promise<boolean> {
@@ -139,30 +168,96 @@ export function createAlertHandler(
   decider: MaintenanceDecider = scheduleDecider(config.alerts.maintenanceWindows),
   /** How long to wait before trying a held DOWN's DM again. */
   retryMs = 30_000,
+  /** Adds a one-line hint to a DOWN after its DM is out. Null leaves every DM plain. */
+  triager: Triager | null = null,
 ) {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Monitors whose deadline DM is in flight, with a promise that settles when the attempt ends. */
   const announcing = new Map<string, Promise<void>>();
 
   /**
+   * One edit at a time per incident message. Every edit renders the batch inside the queue, so the last edit to land
+   * always shows the newest state, and a late hint cannot overwrite a recovery.
+   */
+  const editQueue = new Map<string, Promise<unknown>>();
+  function serial<T>(batchId: string, fn: () => Promise<T>): Promise<T> {
+    const run = (editQueue.get(batchId) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.then(() => undefined, () => undefined);
+    editQueue.set(batchId, tail);
+    void tail.then(() => {
+      if (editQueue.get(batchId) === tail) editQueue.delete(batchId);
+    });
+    return run;
+  }
+  const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
+    serial(batch.id, async () => {
+      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail));
+      if (ok) recordBatch(batch, detail);
+      return ok;
+    });
+
+  /**
+   * After the DM is out, ask the model for a hint and edit it in. Never awaited by the webhook, never throws,
+   * and skipped for a monitor that already has a note, has recovered, or has no message to edit.
+   */
+  const hinting = new Set<string>();
+  function addHint(dm: DMChannel, batchId: string, monitor: string, detail: string): void {
+    if (!triager) return;
+    // One model call per outage of a monitor in an incident message: a repeated DOWN heartbeat must not start
+    // another, also after the model said no action or failed. The key holds the outage's start, so a monitor that
+    // recovers and goes down again in the same message is asked again. A key leaves the set when its incident
+    // closes, when the limiter skipped the call, and when the edit that would show the hint failed.
+    const open = activeBatches();
+    for (const k of hinting) if (!open.some((b) => b.id === k.slice(0, k.indexOf('\u0000')))) hinting.delete(k);
+    const state = open.find((b) => b.id === batchId)?.monitors[monitor];
+    const key = `${batchId}\u0000${monitor}\u0000${state?.since ?? ''}`;
+    if (hinting.has(key) || state?.note) return;
+    hinting.add(key);
+    void (async () => {
+      try {
+        const result = await triager({ monitor, detail });
+        if (result === TRIAGE_BUSY) {
+          hinting.delete(key);
+          return;
+        }
+        const hint = triageNote(result);
+        if (!hint) return;
+        await serial(batchId, async () => {
+          const batch = activeBatches().find((b) => b.id === batchId);
+          const state = batch?.monitors[monitor];
+          if (!batch?.messageId || !state || state.recoveredAt !== undefined || state.note) return;
+          setNote(batchId, monitor, hint);
+          if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail)))) {
+            setNote(batchId, monitor, '');
+            hinting.delete(key);
+          }
+        });
+      } catch (err) {
+        logger.warn(`[alert] triage hint for ${monitor} failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    })();
+  }
+
+  /**
    * The DM path for a DOWN, shared by a normal DOWN and a held one whose deadline passed.
    *
-   * Triage is not wired into this path yet. A hint edited in after the DM has to be serialised with every heartbeat
-   * edit of the same batch and kept inside the embed budget on every later render; that design ships with its own PR.
+   * With a triager, a hint is edited in after the DM goes out (addHint). The DM itself never waits for the model.
    */
   async function sendDown(dm: DMChannel, monitor: string, detail: string, note?: string, since?: number) {
     const { batch, action } = recordDown(monitor, { since });
     if (note) setNote(batch.id, monitor, note);
-    const embed = renderBatch(batch, detail);
-    if (action === 'edit' && batch.messageId && (await editInPlace(dm, batch.messageId, embed))) {
+    if (action === 'edit' && batch.messageId && (await editBatch(dm, batch, detail))) {
       alertDms.inc({ action: 'edited', status: 'success' });
       alertBatchesOpen.set(size());
+      addHint(dm, batch.id, monitor, detail);
       return { action: 'edited' as const, messageId: batch.messageId };
     }
-    const sent = await dm.send({ embeds: [embed] });
+    const sent = await dm.send({ embeds: [renderBatch(batch, detail)] });
+    recordBatch(batch, detail);
     attachMessage(batch.id, dm.id, sent.id);
     alertDms.inc({ action: 'sent', status: 'success' });
     alertBatchesOpen.set(size());
+    addHint(dm, batch.id, monitor, detail);
     return { action: 'sent' as const, messageId: sent.id };
   }
 
@@ -201,7 +296,9 @@ export function createAlertHandler(
           .setTitle(`🟢 UP — ${monitor}`)
           .setDescription(`recovered after ${humanise(took)}\n${note}`)
           .setTimestamp(new Date());
+        const record = stampStandalone(embed, 'up', monitor, note);
         await dm.send({ embeds: [embed] });
+        record();
         alertDms.inc({ action: 'sent', status: 'success' });
         takeHold(monitor);
         logger.info(`[alert] decision=deadline monitor=${monitor} window="${hold.window}" recoveredAfterMs=${hold.upAt - hold.since} outcome=recovered_late`);
@@ -340,11 +437,15 @@ export function createAlertHandler(
       // verified 2026-09-09 against 0 guilds, which the documentation does not promise.
       // A failure here is logged loudly and returned as 502 rather than swallowed,
       // because an alert path that quietly 403s is the exact bug this route ends.
-      const user = await client.users.fetch(config.discord.ownerUserId);
-      const dm = (await user.createDM()) as DMChannel;
+      // Discord can blip while Kuma sends one webhook and never sends it again, so try again before the 502.
+      const dm = await withRetry(async () => {
+        const user = await client.users.fetch(config.discord.ownerUserId);
+        return (await user.createDM()) as DMChannel;
+      }, { tries: 3, baseMs: 1000 });
 
-      const deliver = async (embed: Embed, batchId?: string) => {
+      const deliver = async (embed: Embed, batchId?: string, after?: () => void) => {
         const sent = await dm.send({ embeds: [embed] });
+        after?.();
         if (batchId) attachMessage(batchId, dm.id, sent.id);
         alertDms.inc({ action: 'sent', status: 'success' });
         alertBatchesOpen.set(size());
@@ -361,8 +462,7 @@ export function createAlertHandler(
       if (up) {
         const { batch } = recordUp(monitor);
         if (batch?.messageId) {
-          const embed = renderBatch(batch, detail);
-          if (await editInPlace(dm, batch.messageId, embed)) {
+          if (await editBatch(dm, batch, detail)) {
             alertDms.inc({ action: 'edited', status: 'success' });
             alertBatchesOpen.set(size());
             res.json({ ok: true, action: 'edited', monitor, messageId: batch.messageId });
@@ -374,7 +474,7 @@ export function createAlertHandler(
         // folds into, instead of posting a DM per monitor.
         const orphan = batch ? null : foldOrphanUp(monitor);
         if (orphan && !orphan.isNew && orphan.batch.messageId) {
-          if (await editInPlace(dm, orphan.batch.messageId, renderBatch(orphan.batch, detail))) {
+          if (await editBatch(dm, orphan.batch, detail)) {
             alertDms.inc({ action: 'edited', status: 'success' });
             res.json({ ok: true, action: 'edited', monitor, messageId: orphan.batch.messageId });
             return;
@@ -384,7 +484,8 @@ export function createAlertHandler(
           ? renderBatch(orphan.batch, detail)
           : new EmbedBuilder().setColor(COLOR_UP).setTitle(`🟢 UP — ${monitor}`).setTimestamp(new Date());
         if (!orphan && detail) embed.setDescription(`\`\`\`${detail.slice(0, 900)}\`\`\``);
-        await deliver(embed, orphan?.batch.id);
+        const after = orphan ? () => recordBatch(orphan.batch, detail) : stampStandalone(embed, 'up', monitor, detail);
+        await deliver(embed, orphan?.batch.id, after);
         return;
       }
 
@@ -395,7 +496,7 @@ export function createAlertHandler(
         .setTitle(`🟡 ${monitor}`)
         .setTimestamp(new Date());
       if (detail) embed.setDescription(`\`\`\`${detail.slice(0, 900)}\`\`\``);
-      await deliver(embed);
+      await deliver(embed, undefined, stampStandalone(embed, 'info', monitor, detail));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       alertDms.inc({ action: down ? 'sent' : 'edited', status: 'failure' });

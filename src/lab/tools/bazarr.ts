@@ -50,6 +50,8 @@ export interface Item {
   id: number;
   title: string;
   missing: number;
+  /** Movies only: the release year, when Bazarr gives one. */
+  year?: number;
 }
 
 function rows(body: unknown, what: string): Array<Record<string, unknown>> {
@@ -69,7 +71,8 @@ export async function listItems(cfg: BazarrConfig): Promise<Item[]> {
   }
   for (const r of rows(movies, '/api/movies')) {
     if (typeof r.radarrId === 'number' && typeof r.title === 'string') {
-      out.push({ kind: 'movie', id: r.radarrId, title: r.title, missing: Array.isArray(r.missing_subtitles) ? r.missing_subtitles.length : 0 });
+      const year = Number(r.year);
+      out.push({ kind: 'movie', id: r.radarrId, title: r.title, missing: Array.isArray(r.missing_subtitles) ? r.missing_subtitles.length : 0, ...(Number.isInteger(year) && year > 1800 ? { year } : {}) });
     }
   }
   return out;

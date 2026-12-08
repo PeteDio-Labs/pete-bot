@@ -20,6 +20,7 @@
  */
 import { z } from 'zod';
 import { fetchWithTimeout, LabToolError, type LabTool } from './types.js';
+import { outboundRequestIdHeaders } from '../../utils/requestId.js';
 
 export interface TracerrConfig {
   /** Such as http://192.168.50.237:8237 (237 reaches itself through the `lo` allowlist rule). */
@@ -103,7 +104,7 @@ export function tracerrTools(cfg: TracerrConfig): LabTool[] {
         url,
         {
           method: 'POST',
-          headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+          headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
           body: JSON.stringify(args),
           redirect: 'error',
         },
@@ -141,28 +142,20 @@ export function tracerrTools(cfg: TracerrConfig): LabTool[] {
 }
 
 /**
- * The one write lab-agent sends to tracerr: `request_missing_search` for ONE title, optionally one season and
- * one kind. With `dryRun` it changes nothing and returns what tracerr would do.
- * Only POST /v1/media/act reaches it, after you tapped Confirm. tracerr answers 403 unless this
- * caller is in its MEDIA_CONTROL_WRITERS (petedio-iac mtrace_write_callers); that surfaces here as an error.
+ * POST one write tool to tracerr and return its text. Handles the HTTP and envelope failures the
+ * same way for every write; the caller checks the sentence that says what tracerr did.
+ * tracerr answers 403 unless lab-agent's scope (petedio-iac mtrace_write_scopes) names the tool.
  */
-export async function searchMissingViaTracerr(cfg: TracerrConfig, title: string, season?: number, opts: { kind?: 'series' | 'movie'; dryRun?: boolean } = {}): Promise<string> {
-  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
-  if (season !== undefined && !(Number.isInteger(season) && season >= 0 && season <= 100)) throw new LabToolError('tracerr: season must be a whole number');
+async function tracerrWrite(cfg: TracerrConfig, tool: string, payload: Record<string, unknown>, what: string): Promise<string> {
   const res = await fetchWithTimeout(
     cfg.fetch ?? fetch,
-    `${cfg.baseUrl.replace(/\/$/, '')}/api/tool/request_missing_search`,
-    {
-      method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ title, ...(season !== undefined ? { season } : {}), ...(opts.kind ? { kind: opts.kind } : {}), dry_run: opts.dryRun === true }),
-      redirect: 'error',
-    },
+    `${cfg.baseUrl.replace(/\/$/, '')}/api/tool/${tool}`,
+    { method: 'POST', headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() }, body: JSON.stringify(payload), redirect: 'error' },
     cfg.timeoutMs ?? 40_000,
     'tracerr',
   );
   if (res.status === 401) throw new LabToolError('tracerr refused the lab-agent token (HTTP 401)');
-  if (res.status === 403) throw new LabToolError('tracerr does not let lab-agent change anything yet: lab-agent is not in its write callers (mtrace_write_callers). Nothing ran.');
+  if (res.status === 403) throw new LabToolError(`tracerr does not let lab-agent ${what}: lab-agent is not in its write callers for ${tool} (mtrace_write_scopes). Nothing ran.`);
   if (!res.ok) {
     // tracerr reports a failed write as HTTP 502 { ok: false, error }. Say why, so the answer can too.
     let why = '';
@@ -172,20 +165,32 @@ export async function searchMissingViaTracerr(cfg: TracerrConfig, title: string,
     } catch {
       // A proxy error page has no JSON body; the status alone is the message.
     }
-    throw new LabToolError(`tracerr answered HTTP ${res.status} to the search${why}`);
+    throw new LabToolError(`tracerr answered HTTP ${res.status} to the ${what}${why}`);
   }
   // tracerr answers { ok, result: { tool, timing, text } } (petedio-media-control src/server.ts report()).
   let body: { ok?: unknown; result?: unknown; error?: unknown };
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    throw new LabToolError('tracerr answered the search with a body that is not JSON');
+    throw new LabToolError(`tracerr answered the ${what} with a body that is not JSON`);
   }
-  if (body.ok === false) throw new LabToolError(`tracerr refused the search: ${String(body.error ?? 'no reason').slice(0, 300)}`);
-  if (body.ok !== true) throw new LabToolError('tracerr answered the search without ok:true, so it is not reported as done');
+  if (body.ok === false) throw new LabToolError(`tracerr refused the ${what}: ${String(body.error ?? 'no reason').slice(0, 300)}`);
+  if (body.ok !== true) throw new LabToolError(`tracerr answered the ${what} without ok:true, so it is not reported as done`);
   const inner = body.result as { text?: unknown } | null;
   const text = typeof inner?.text === 'string' ? inner.text : undefined;
   if (!text) throw new LabToolError('tracerr accepted the call but said nothing about what it did, so it is not reported as done');
+  return text;
+}
+
+/**
+ * The write lab-agent sends to tracerr for a download: `request_missing_search` for ONE title, optionally one season and
+ * one kind. With `dryRun` it changes nothing and returns what tracerr would do.
+ * Only POST /v1/media/act reaches it, after you tapped Confirm.
+ */
+export async function searchMissingViaTracerr(cfg: TracerrConfig, title: string, season?: number, opts: { kind?: 'series' | 'movie'; dryRun?: boolean } = {}): Promise<string> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  if (season !== undefined && !(Number.isInteger(season) && season >= 0 && season <= 100)) throw new LabToolError('tracerr: season must be a whole number');
+  const text = await tracerrWrite(cfg, 'request_missing_search', { title, ...(season !== undefined ? { season } : {}), ...(opts.kind ? { kind: opts.kind } : {}), dry_run: opts.dryRun === true }, 'search');
   // tracerr answers a refusal ("nothing was changed", "did not answer") as an ordinary result, so only its
   // acceptance sentence counts as a search that started.
   // A dry run says what it would do; only a live call must say the app accepted a search.
@@ -195,4 +200,122 @@ export async function searchMissingViaTracerr(cfg: TracerrConfig, title: string,
   }
   if (!/^(Sonarr|Radarr) accepted a search\b/.test(text)) throw new LabToolError(`tracerr did not start the search: ${text.slice(0, 300)}`);
   return text.slice(0, 400);
+}
+
+/** What tracerr's dry run names, carried into the confirmed call so a card cannot delete a file it did not show. */
+export interface ReplacePreview {
+  text: string;
+  fileId: number;
+  grabId: number;
+  file: string | null;
+  release: string;
+}
+
+/**
+ * The dry run of `request_replace_movie`: nothing changes. The reply names the file and the release and ends with a
+ * DETAILS line of JSON; a reply without it is refused, so no card is built without the ids it needs.
+ */
+export async function previewReplaceViaTracerr(cfg: TracerrConfig, title: string, year?: number): Promise<ReplacePreview> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  const text = await tracerrWrite(cfg, 'request_replace_movie', { title, ...(year !== undefined ? { year } : {}), dry_run: true }, 'replacement');
+  if (!/^Dry run: would delete/i.test(text)) throw new LabToolError(`tracerr would not replace the movie: ${text.slice(0, 300)}`);
+  const m = /\nDETAILS (\{.*\})\s*$/s.exec(text);
+  let d: { file_id?: unknown; grab_id?: unknown; file?: unknown; release?: unknown } = {};
+  try {
+    d = m ? JSON.parse(m[1]!) : {};
+  } catch {
+    // fall through to the refusal below
+  }
+  if (!Number.isInteger(d.file_id) || !Number.isInteger(d.grab_id) || typeof d.release !== 'string') {
+    throw new LabToolError('tracerr answered the dry run without the file and release ids, so no card is offered');
+  }
+  return { text: text.slice(0, text.indexOf('\nDETAILS')).slice(0, 1200), fileId: d.file_id as number, grabId: d.grab_id as number, file: typeof d.file === 'string' ? d.file : null, release: d.release };
+}
+
+/**
+ * The write lab-agent sends to tracerr to replace a movie that downloaded as the wrong film:
+ * `request_replace_movie` deletes that movie's one file, blocklists the release Radarr grabbed and searches again.
+ * ⚠ IT DELETES A FILE. Only POST /v1/media/act reaches it, after you tapped Confirm. It names the file id and grab id
+ * the card showed; tracerr refuses when either changed, and only a reply that says the file was deleted counts as done.
+ */
+export async function replaceMovieViaTracerr(cfg: TracerrConfig, title: string, target: { fileId: number; grabId: number; year?: number }): Promise<string> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  if (!Number.isInteger(target.fileId) || !Number.isInteger(target.grabId)) throw new LabToolError('tracerr: a replacement needs the file and grab ids from the dry run');
+  const text = await tracerrWrite(cfg, 'request_replace_movie', { title, ...(target.year !== undefined ? { year: target.year } : {}), expect_file_id: target.fileId, expect_grab_id: target.grabId, dry_run: false }, 'replacement');
+  if (!/^Radarr accepted: deleted/.test(text)) throw new LabToolError(`tracerr did not replace the movie: ${text.slice(0, 400)}`);
+  return text.slice(0, 600);
+}
+
+/** The Plex library sections a confirmed refresh may scan. */
+export const PLEX_SECTIONS = ['Movies', 'TV Shows'] as const;
+export type PlexSection = (typeof PLEX_SECTIONS)[number];
+
+/**
+ * The write lab-agent sends to tracerr after you tapped Confirm: `request_plex_refresh` starts a scan of ONE library
+ * section on both Plex servers. It deletes nothing. With `dryRun` it changes nothing and returns what it would scan.
+ * ⚠ EVERY SERVER MUST ANSWER. tracerr prints one line per Plex server, and a scan that one server refused is a failure
+ * here, so the card never says "refreshed" over a half-done scan.
+ */
+export async function refreshPlexViaTracerr(cfg: TracerrConfig, section: PlexSection, opts: { dryRun?: boolean } = {}): Promise<string> {
+  if (!PLEX_SECTIONS.includes(section)) throw new LabToolError('tracerr: the Plex section must be Movies or TV Shows');
+  const text = await tracerrWrite(cfg, 'request_plex_refresh', { section, dry_run: opts.dryRun === true }, 'refresh Plex');
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const want = opts.dryRun ? /Dry run: would start a Plex scan/ : /Plex accepted a scan/;
+  if (lines.length === 0 || !lines.every((l) => want.test(l))) throw new LabToolError(`tracerr did not ${opts.dryRun ? 'plan' : 'start'} the Plex scan on every server: ${text.slice(0, 400)}`);
+  return text.slice(0, 600);
+}
+
+/**
+ * The write lab-agent sends to tracerr after you tapped Confirm: `request_seerr_sync` starts seerr's availability-sync job
+ * and no other. It takes no title. With `dryRun` it changes nothing and says whether the job is idle.
+ * ⚠ It reports that the sync STARTED, not that it finished. A refusal (job running, job missing) throws, so a card never says "started" over a refusal.
+ */
+export async function seerrSyncViaTracerr(cfg: TracerrConfig, opts: { dryRun?: boolean } = {}): Promise<string> {
+  const text = await tracerrWrite(cfg, 'request_seerr_sync', { dry_run: opts.dryRun === true }, "start seerr's availability sync");
+  const want = opts.dryRun ? /Dry run: would start/ : /seerr accepted availability-sync/;
+  if (!want.test(text)) throw new LabToolError(`tracerr did not ${opts.dryRun ? 'plan' : 'start'} seerr's availability sync: ${text.slice(0, 400)}`);
+  return text.slice(0, 600);
+}
+
+/** What tracerr's dry run of `request_grab_release` names, carried into the confirmed call so a card cannot grab a release it did not show. */
+export interface GrabPreview {
+  text: string;
+  guid: string;
+  indexerId: number;
+  release: string;
+  seeders: number;
+}
+
+/**
+ * The dry run of `request_grab_release`: nothing changes. The reply names the one release held only by the seeder
+ * minimum and ends with a DETAILS line of JSON; a reply without it is refused, so no card is built without the ids it needs.
+ */
+export async function previewGrabViaTracerr(cfg: TracerrConfig, title: string): Promise<GrabPreview> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  const text = await tracerrWrite(cfg, 'request_grab_release', { title, dry_run: true }, 'grab');
+  if (!/^Dry run: would grab/i.test(text)) throw new LabToolError(`tracerr would not grab a release: ${text.slice(0, 300)}`);
+  const m = /\nDETAILS (\{.*\})\s*$/s.exec(text);
+  let d: { guid?: unknown; indexer_id?: unknown; release?: unknown; seeders?: unknown } = {};
+  try {
+    d = m ? JSON.parse(m[1]!) : {};
+  } catch {
+    // fall through to the refusal below
+  }
+  if (typeof d.guid !== 'string' || !d.guid || !Number.isInteger(d.indexer_id) || typeof d.release !== 'string' || !d.release || !Number.isInteger(d.seeders)) {
+    throw new LabToolError('tracerr answered the dry run without the release ids, so no card is offered');
+  }
+  return { text: text.slice(0, text.indexOf('\nDETAILS')).slice(0, 1200), guid: d.guid, indexerId: d.indexer_id as number, release: d.release, seeders: d.seeders as number };
+}
+
+/**
+ * The write lab-agent sends to tracerr after you tapped Confirm: `request_grab_release` grabs ONE release that Radarr
+ * rejected only for the seeder minimum. It overrides that rejection and nothing else. It names the guid and indexer the
+ * card showed; tracerr refuses when either changed, and only a reply that says Radarr accepted the grab counts as done.
+ */
+export async function grabReleaseViaTracerr(cfg: TracerrConfig, title: string, target: { guid: string; indexerId: number }): Promise<string> {
+  if (!title.trim() || title.length > 200) throw new LabToolError('tracerr: the title must be 1 to 200 characters');
+  if (!target.guid || !Number.isInteger(target.indexerId)) throw new LabToolError('tracerr: a grab needs the guid and indexer from the dry run');
+  const text = await tracerrWrite(cfg, 'request_grab_release', { title, expect_guid: target.guid, expect_indexer_id: target.indexerId, dry_run: false }, 'grab');
+  if (!/^Radarr accepted: grabbed/.test(text)) throw new LabToolError(`tracerr did not grab the release: ${text.slice(0, 400)}`);
+  return text.slice(0, 600);
 }

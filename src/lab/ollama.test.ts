@@ -51,7 +51,40 @@ describe('ollamaCaller', () => {
   it('raises a named error for HTTP failures and unreachable hosts', async () => {
     const down = ollamaCaller('http://o', 8192, (async () => reply('no model', 404)) as unknown as typeof fetch);
     await expect(down(body)).rejects.toThrow('ollama answered HTTP 404');
-    const dead = ollamaCaller('http://o', 8192, (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch);
+    const dead = ollamaCaller('http://o', 8192, (async () => { throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' }); }) as unknown as typeof fetch);
     await expect(dead(body)).rejects.toBeInstanceOf(ModelError);
+  });
+  describe('through the llm gateway', () => {
+    const G = { url: 'http://127.0.0.1:3100', token: 'g'.repeat(40) };
+    it('sends the request to /v1/chat as lab-agent and maps a tool call back', async () => {
+      const f = mock(async () => reply({ ok: true, text: '', toolCalls: [{ function: { name: 'find_host', arguments: { query: '235' } } }], tokensIn: 50, tokensOut: 5 }));
+      const res = await ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body);
+      const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe('http://127.0.0.1:3100/v1/chat');
+      const sent = JSON.parse(String(init.body));
+      expect(sent).toMatchObject({ caller: 'lab-agent', numCtx: 8192, maxTokens: 1024 });
+      expect(sent.model).toBeUndefined();
+      expect(res.content).toEqual([{ type: 'tool_use', id: 'call_1', name: 'find_host', input: { query: '235' } }]);
+      expect(res.usage).toEqual({ input_tokens: 50, output_tokens: 5 });
+    });
+    it('goes direct to Ollama only when the gateway cannot be reached', async () => {
+      const f = mock(async (url: string) => {
+        if (url.startsWith('http://127.0.0.1:3100')) throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' });
+        return reply({ message: { content: 'direct' } });
+      });
+      const res = await ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body);
+      expect(res.content).toEqual([{ type: 'text', text: 'direct' }]);
+      expect(f.mock.calls.length).toBe(2);
+    });
+    it('does not go direct when the gateway timed out, because the call may still be running there', async () => {
+      const f = mock(async () => { throw new DOMException('timed out', 'TimeoutError'); });
+      await expect(ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body)).rejects.toBeInstanceOf(ModelError);
+      expect(f.mock.calls.length).toBe(1);
+    });
+    it('does not retry direct when the gateway answered with an error, so no call runs off the record', async () => {
+      const f = mock(async () => reply({ error: 'budget' }, 502));
+      await expect(ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body)).rejects.toBeInstanceOf(ModelError);
+      expect(f.mock.calls.length).toBe(1);
+    });
   });
 });

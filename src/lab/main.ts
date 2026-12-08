@@ -17,15 +17,18 @@ import { createLabHandler, type Check } from './server.js';
 import { createLabMetrics, createMetricsHandler } from './metrics.js';
 import { ALL_TOOLKITS, selectMediaTools } from './toolkits.js';
 import { buildLabTools, GitClone, LAB_UNITS, secretsHealth, VaultMetadataClient } from './tools/index.js';
-import { ProxmoxClient } from './tools/proxmox.js';
+import { ProxmoxClient, readBackups } from './tools/proxmox.js';
 import { HostIndex } from './tools/hosts.js';
 import { StagingClock, alertText, type GuestReading, type StagingState } from './stagingClock.js';
 import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, type DriftOutcome } from './drift.js';
 import { readKuma } from './tools/kuma.js';
 import { httpProbeTool } from './tools/http.js';
-import { searchMissingViaTracerr, tracerrTools } from './tools/tracerr.js';
+import { grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
+import { queryLogsTool, traceRequestTool } from './tools/loki.js';
+import { alertTool } from './tools/alerts.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
+import { askDoctorTool } from './tools/doctor.js';
 import { proposeActionTool } from './tools/propose.js';
 import { gitAuthFromToken, repoReadToken } from './tools/githubToken.js';
 
@@ -67,11 +70,17 @@ const mediaTools = cfg.tracerr
         ...tracerrTools(cfg.tracerr),
         ...(tools.has('search_knowledge') ? [tools.get('search_knowledge')!] : []),
         ...(bazarrCfg ? [bazarrStatusTool(bazarrCfg), bazarrFindTool(bazarrCfg)] : []),
+        ...(cfg.doctor ? [askDoctorTool(cfg.doctor)] : []),
         proposeActionTool(bazarrCfg, cfg.tracerr ?? undefined),
       ],
       cfg.mediaToolkits,
     )
   : undefined;
+if (mediaTools && cfg.mediaToolkits.includes('doctor') && !cfg.doctor && process.env.LAB_MEDIA_TOOLKITS?.trim()) {
+  log('lab-agent refused to start', { error: 'LAB_MEDIA_TOOLKITS names doctor but LAB_DOCTOR_TOKEN is not set' });
+  process.exit(1);
+}
+if (mediaTools && !cfg.doctor) log('ask_doctor is not offered: LAB_DOCTOR_TOKEN is not set');
 // A kit can be valid and still select nothing (search with no search token, subtitles with no Bazarr key).
 // Refuse, so the route is not live with no tools behind it.
 if (mediaTools && mediaTools.size === 0) {
@@ -142,7 +151,8 @@ const checks: Record<string, Check> = {
   },
 };
 
-const callModel = ollamaCaller(cfg.ollama.url, cfg.ollama.numCtx);
+const callModel = ollamaCaller(cfg.ollama.url, cfg.ollama.numCtx, fetch, cfg.llmGateway);
+console.log(cfg.llmGateway ? `lab-agent: model calls go through the llm gateway at ${cfg.llmGateway.url}` : 'lab-agent: model calls go to Ollama direct');
 
 // The nightly drift check (PET-671). Its own HostIndex over the same clone, so a run reads
 // the vault at the commit the fetch just brought in.
@@ -208,6 +218,15 @@ async function pollStaging(): Promise<void> {
 void pollStaging();
 setInterval(() => void pollStaging().catch((err) => log('staging poll crashed', { level: 'error', error: (err as Error).message })), 60_000);
 
+// Backups: one Proxmox read per 5 minutes however many dashboards ask. A failed read is not cached.
+let backupsCache: { at: number; value: unknown } | null = null;
+async function backupsReport(): Promise<unknown> {
+  if (backupsCache && Date.now() - backupsCache.at < 300_000) return backupsCache.value;
+  const value = await readBackups(pve);
+  backupsCache = { at: Date.now(), value };
+  return value;
+}
+
 const metrics = createLabMetrics(cfg.mediaToolkits.length === ALL_TOOLKITS.length ? 'all' : cfg.mediaToolkits.join('+'));
 metrics.setToolsOffered(mediaTools?.size ?? 0);
 
@@ -217,12 +236,18 @@ const handler = createLabHandler({
   callModel,
   model: cfg.model,
   mediaTools,
+  machine: cfg.machine,
   actDownload: cfg.tracerr ? (title, season, kind) => searchMissingViaTracerr(cfg.tracerr!, title, season, { kind }) : undefined,
+  actReplace: cfg.tracerr ? (title, fileId, grabId, year) => replaceMovieViaTracerr(cfg.tracerr!, title, { fileId, grabId, ...(year !== undefined ? { year } : {}) }) : undefined,
+  actGrabRelease: cfg.tracerr ? (title, guid, indexerId) => grabReleaseViaTracerr(cfg.tracerr!, title, { guid, indexerId }) : undefined,
+  actPlexRefresh: cfg.tracerr ? (section) => refreshPlexViaTracerr(cfg.tracerr!, section) : undefined,
+  actSeerrSync: cfg.tracerr ? () => seerrSyncViaTracerr(cfg.tracerr!) : undefined,
   actBazarr: bazarrCfg ? (kind, id) => searchMissing(bazarrCfg, kind, id) : undefined,
   checks,
   log,
   runDrift,
   stagingState: () => stagingState,
+  backups: backupsReport,
   metrics,
 });
 
@@ -255,6 +280,8 @@ if (cfg.mcp) {
   }
   const probe = httpProbeTool();
   mcpTools.set(probe.name, probe);
+  if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki)]) mcpTools.set(t.name, t);
+  if (cfg.alertLogPath) mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,
