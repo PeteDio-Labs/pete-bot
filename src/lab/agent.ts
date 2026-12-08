@@ -39,6 +39,8 @@ export const MAX_TOKENS = 1024;
 // (each tool has its own timeout), so it sits well inside pete-bot's 120 s wait.
 export const ASK_DEADLINE_MS = 80_000;
 
+import { knownFixesBlock } from './knownFixes.js';
+
 export const SYSTEM_PROMPT = `You answer questions about Pedro's homelab: where a service runs, whether it is up, what changed, and which PET work item touched it.
 
 Rules:
@@ -48,7 +50,9 @@ Rules:
 - To name PET items, call get_plane_item once with every key you found, never one call per key.
 - Name your sources: the VMID, the vault note, the commit and the PET key.
 - When a tool returns an error, say which read failed and why. Never treat a failed read as "nothing found".
-- Answer in at most 8 short lines, for a phone screen. No preamble.`;
+- Answer in at most 8 short lines, for a phone screen. No preamble.
+
+${knownFixesBlock()}`;
 
 /**
  * The media assistant's prompt (PET-869). The same loop and limits as /lab, a different
