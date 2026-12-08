@@ -7,6 +7,7 @@
  * Plex credentials; pete-bot sends a question and its history and nothing else.
  */
 import type { Proposal } from '../lab/tools/propose.js';
+import { outboundRequestIdHeaders } from '../utils/requestId.js';
 
 export interface MediaTurn {
   role: 'user' | 'assistant';
@@ -43,7 +44,7 @@ export async function askMedia(
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/ask`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ question, history }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
@@ -95,6 +96,15 @@ export function parseProposals(raw: unknown): Proposal[] {
       out.push({ action: 'subtitles', kind: p.kind, id: p.id as number, title: p.title.slice(0, 120), label, confirm: true });
     } else if (p.action === 'download' && (p.kind === 'series' || p.kind === 'movie') && typeof p.title === 'string' && (p.season === undefined || (Number.isInteger(p.season) && (p.season as number) >= 0 && (p.season as number) <= 100))) {
       out.push({ action: 'download', kind: p.kind, title: p.title.slice(0, 120), ...(p.season !== undefined ? { season: p.season as number } : {}), ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 200) } : {}), label, confirm: true });
+    } else if (p.action === 'replace' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && Number.isInteger(p.fileId) && Number.isInteger(p.grabId) && typeof p.release === 'string' && p.release) {
+      // The title is the exact string the dry run resolved: never shortened, only display text is.
+      out.push({ action: 'replace', title: p.title, ...(Number.isInteger(p.year) ? { year: p.year as number } : {}), fileId: p.fileId as number, grabId: p.grabId as number, file: typeof p.file === 'string' ? p.file : null, release: p.release, label, confirm: true });
+    } else if (p.action === 'grab_release' && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200 && typeof p.guid === 'string' && p.guid && p.guid.length <= 500 && Number.isInteger(p.indexerId) && typeof p.release === 'string' && p.release && Number.isInteger(p.seeders)) {
+      out.push({ action: 'grab_release', title: p.title, guid: p.guid, indexerId: p.indexerId as number, release: p.release, seeders: p.seeders as number, label, confirm: true });
+    } else if (p.action === 'plex_refresh' && (p.section === 'Movies' || p.section === 'TV Shows') && typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 200) {
+      out.push({ action: 'plex_refresh', section: p.section, title: p.title.slice(0, 120), ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 300) } : {}), label, confirm: true });
+    } else if (p.action === 'seerr_sync') {
+      out.push({ action: 'seerr_sync', ...(typeof p.preview === 'string' ? { preview: p.preview.slice(0, 300) } : {}), label, confirm: true });
     } else if (p.action === 'choose' && Array.isArray(p.options)) {
       const options = (p.options as Array<Record<string, unknown>>)
         .filter((o) => typeof o?.label === 'string' && o.label && typeof o?.reply === 'string' && o.reply)
@@ -123,7 +133,7 @@ export async function actMedia(
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ kind, id }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
@@ -153,8 +163,114 @@ export async function actDownload(
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ action: 'download', title, ...(season !== undefined ? { season } : {}), ...(kind ? { kind } : {}) }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    });
+  } catch (err) {
+    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+  }
+  let body: { ok?: unknown; message?: unknown; error?: unknown };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+  }
+  if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
+  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+}
+
+/** Asks lab-agent to replace one movie's file after a Confirm tap. */
+export async function actReplace(
+  title: string,
+  target: { fileId: number; grabId: number; year?: number },
+  cfg: MediaClientConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ActOutcome> {
+  if (!cfg.token) return { kind: 'not-configured' };
+  let res: Response;
+  try {
+    res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
+      body: JSON.stringify({ action: 'replace', title, fileId: target.fileId, grabId: target.grabId, ...(target.year !== undefined ? { year: target.year } : {}) }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    });
+  } catch (err) {
+    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+  }
+  let body: { ok?: unknown; message?: unknown; error?: unknown };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+  }
+  if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
+  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+}
+
+/** Asks lab-agent to grab one held release after a Confirm tap. */
+export async function actGrabRelease(
+  title: string,
+  target: { guid: string; indexerId: number },
+  cfg: MediaClientConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ActOutcome> {
+  if (!cfg.token) return { kind: 'not-configured' };
+  let res: Response;
+  try {
+    res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
+      body: JSON.stringify({ action: 'grab_release', title, guid: target.guid, indexerId: target.indexerId }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    });
+  } catch (err) {
+    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+  }
+  let body: { ok?: unknown; message?: unknown; error?: unknown };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+  }
+  if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
+  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+}
+
+/** Asks lab-agent to scan one Plex library section after a Confirm tap. */
+export async function actPlexRefresh(section: 'Movies' | 'TV Shows', cfg: MediaClientConfig, fetchImpl: typeof fetch = fetch): Promise<ActOutcome> {
+  if (!cfg.token) return { kind: 'not-configured' };
+  let res: Response;
+  try {
+    res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
+      body: JSON.stringify({ action: 'plex_refresh', section }),
+      signal: AbortSignal.timeout(cfg.timeoutMs),
+    });
+  } catch (err) {
+    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+  }
+  let body: { ok?: unknown; message?: unknown; error?: unknown };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+  }
+  if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
+  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+}
+
+/** Asks lab-agent to start seerr's availability sync after a Confirm tap. */
+export async function actSeerrSync(cfg: MediaClientConfig, fetchImpl: typeof fetch = fetch): Promise<ActOutcome> {
+  if (!cfg.token) return { kind: 'not-configured' };
+  let res: Response;
+  try {
+    res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/media/act`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
+      body: JSON.stringify({ action: 'seerr_sync' }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {

@@ -13,9 +13,12 @@
  * ⚠ `think: false`. A Qwen3 model that thinks spends the 1024-token output limit on
  * reasoning and returns an empty answer, which `ask` marks incomplete.
  */
+import { GatewayUnreachable, gatewayChat, type GatewaySettings, type OllamaLike } from '../clients/llmGateway.js';
 import type { CallModel, ContentBlock, ModelResponse } from './agent.js';
 
 const OLLAMA_TIMEOUT_MS = 60_000;
+// The gateway queues and then runs the call under its own 60 s deadline, so the wait here is longer.
+const GATEWAY_TIMEOUT_MS = 90_000;
 
 export class ModelError extends Error {
   override name = 'ModelError';
@@ -69,7 +72,7 @@ export function toOllamaMessages(system: unknown, messages: AnthropicMessage[]):
 }
 
 /** POST one Messages-shaped request to Ollama's /api/chat. */
-export function ollamaCaller(baseUrl: string, numCtx: number, fetchImpl: typeof fetch = fetch): CallModel {
+export function ollamaCaller(baseUrl: string, numCtx: number, fetchImpl: typeof fetch = fetch, gateway: GatewaySettings | null = null): CallModel {
   let seq = 0;
   return async (body, signal) => {
     const tools = body.tool_choice && (body.tool_choice as { type?: string }).type === 'none' ? [] : ((body.tools as Array<Record<string, unknown>>) ?? []);
@@ -77,37 +80,53 @@ export function ollamaCaller(baseUrl: string, numCtx: number, fetchImpl: typeof 
       model: body.model,
       stream: false,
       think: false,
+      // A plan call asks for JSON output, so the reply parses. The gateway accepts only the word json.
+      ...(body.format === 'json' ? { format: 'json' as const } : {}),
       messages: toOllamaMessages(body.system, body.messages as AnthropicMessage[]),
       ...(tools.length
         ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) }
         : {}),
       options: { num_ctx: numCtx, num_predict: body.max_tokens, temperature: 0 },
     };
-    const timeout = AbortSignal.timeout(OLLAMA_TIMEOUT_MS);
-    let res: Response;
-    try {
-      res = await fetchImpl(`${baseUrl}/api/chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      });
-    } catch (err) {
-      if (signal?.aborted) throw new ModelError('stopped: the answer ran past its deadline or the asker went away');
-      throw new ModelError(`ollama unreachable: ${(err as Error).message}`);
+    // Through the gateway when it is configured, so every call is queued and audited (PET-964).
+    // Only an unreachable gateway falls back to Ollama direct, and the log line says so.
+    let data: OllamaLike | undefined;
+    if (gateway) {
+      try {
+        data = await gatewayChat(
+          gateway,
+          { caller: 'lab-agent', messages: payload.messages, tools: payload.tools, ...(payload.format ? { format: payload.format } : {}), numCtx, maxTokens: body.max_tokens as number },
+          GATEWAY_TIMEOUT_MS,
+          signal,
+          fetchImpl,
+        );
+      } catch (err) {
+        if (signal?.aborted) throw new ModelError('stopped: the answer ran past its deadline or the asker went away');
+        if (!(err instanceof GatewayUnreachable)) throw new ModelError((err as Error).message);
+        console.warn(`lab-agent: ${err.message}; asking Ollama direct, this call is not audited`);
+      }
     }
-    const text = await res.text();
-    if (!res.ok) throw new ModelError(`ollama answered HTTP ${res.status}: ${text.slice(0, 300)}`);
-    let data: {
-      message?: { content?: string; tool_calls?: Array<{ function: { name: string; arguments: unknown } }> };
-      done_reason?: string;
-      prompt_eval_count?: number;
-      eval_count?: number;
-    };
-    try {
-      data = JSON.parse(text);
-    } catch {
-      throw new ModelError('ollama answered with a body that is not JSON');
+    if (!data) {
+      const timeout = AbortSignal.timeout(OLLAMA_TIMEOUT_MS);
+      let res: Response;
+      try {
+        res = await fetchImpl(`${baseUrl}/api/chat`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
+      } catch (err) {
+        if (signal?.aborted) throw new ModelError('stopped: the answer ran past its deadline or the asker went away');
+        throw new ModelError(`ollama unreachable: ${(err as Error).message}`);
+      }
+      const text = await res.text();
+      if (!res.ok) throw new ModelError(`ollama answered HTTP ${res.status}: ${text.slice(0, 300)}`);
+      try {
+        data = JSON.parse(text) as OllamaLike;
+      } catch {
+        throw new ModelError('ollama answered with a body that is not JSON');
+      }
     }
     const content: ContentBlock[] = [];
     if (data.message?.content) content.push({ type: 'text', text: data.message.content });

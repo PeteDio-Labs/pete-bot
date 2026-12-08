@@ -96,10 +96,8 @@ write, **Checks** and **Commit statuses** read, and **Metadata** read.
 ## Triage on Kuma alerts
 
 `src/server/triage.ts` holds the local-model triage: it asks an Ollama server (`TRIAGE_OLLAMA_URL`, `TRIAGE_MODEL`
-default `qwen3:8b`, `TRIAGE_TIMEOUT_MS` default 4000, clamped to 500 to 15000) whether you must act, strips links,
-markdown and mentions from the reply, and caps each field. **It is not wired into `/v1/alert` yet.** A hint added after
-the DM has to be serialised with every heartbeat edit of the same batch and kept inside Discord's embed limit on every
-later render, and that design ships in its own PR. Until then a Kuma DOWN is the plain DM.
+default `qwen3:8b`, `TRIAGE_TIMEOUT_MS` default 4000, clamped to 500 to 15000; with `LLM_GATEWAY_URL` and `LLM_GATEWAY_TOKEN` both set the call goes through llm-gateway as caller `kuma-triage`, and Ollama direct is only the fallback for an unreachable gateway; `/v1/alert` sends the DM first, then edits the hint in, serialised per incident message and dropped first when an incident outgrows the embed) whether you must act, strips links,
+markdown and mentions from the reply, and caps each field. The route stays plain when `TRIAGE_OLLAMA_URL` is unset, and the DM never waits for the model.
 
 ## The scheduled reports (PET-701)
 
@@ -172,7 +170,7 @@ something must exist, returns an error, never an empty success.
 | `POST /v1/ask` | Takes `{"question": "..."}` with the ask bearer, runs the agent loop, and answers with the text, the tools it called, and the tokens it used |
 | `GET /health` | One flag per dependency: model (Ollama's `/api/tags`, which proves the model is pulled and spends nothing), proxmox, vault clone, kuma. HTTP 503 unless all are up |
 
-The loop calls the local Qwen model on Ollama (`LAB_OLLAMA_URL`, default model `qwen3:8b`), with at most 8 model turns,
+The loop calls the local Qwen model on Ollama (`LAB_OLLAMA_URL`, default model `qwen3:8b`). With `LAB_LLM_GATEWAY_URL` and `LAB_LLM_GATEWAY_TOKEN` both set, each call goes through llm-gateway's `POST /v1/chat` instead, so it is queued and audited as caller `lab-agent`. Only an unreachable gateway falls back to Ollama direct, and the log says so. A gateway that answers with an error does not fall back, with at most 8 model turns,
 1,024 output tokens per turn, and an 80-second deadline per answer, inside pete-bot's 120-second
 wait. The last turn offers no tools, so the model answers from what it read. A tool error
 reaches the model marked as an error. An answer that hit a limit, was cut or came back empty
@@ -242,6 +240,10 @@ model did, not whether it was right. `scripts/media-routing-eval.ts` asks a fixe
 wrong-tool rate with the tool count. Each answered question also writes `toolsOffered`, `retries` and `noTool` to
 the journal line `media ask answered`.
 
+**State machine.** `LAB_MACHINE` is `off` (default), `shadow` or `on`. `off` runs the original loop. `shadow` runs the original loop for the answer, then makes one plan call that runs no tool and logs `machine shadow` with the planned tools beside the tools the loop used, so `doctorSkippedByLoop` counts the missed doctor runs. `on` answers read questions through plan, validate, act, check and report (`src/lab/machine/`). The model gets no tools in any state, a tool error reaches it as a class and never as text, and a report that names a tool is replaced by a template built from the results. A write intent (download, replace, subtitles, update) and an unparsable plan hand back to the original loop, which keeps the dry run and the Confirm tap. Caps: 2 replans and 5 model calls. Each `machine state` log line carries the request ID. Plan calls ask Ollama for `format: json`, through the gateway too.
+
+**Replay set.** `bun run replay` scores the plan state against `src/lab/machine/replay/cases.ts` (tonight's asks and the four failure traps) on the live model, from a machine that reaches Ollama. It prints how many cases it read and exits 1 below any line in `THRESHOLDS`: parse rate, intent accuracy, title match, write recall, invented years before and after validate, and p95 latency. Turn `LAB_MACHINE=on` only after a passing run. Add a case whenever a real question is routed wrong; never remove one to pass.
+
 **Toolkits.** `LAB_MEDIA_TOOLKITS` is a comma list of kits: `core` (find_in_library, trace_request, list_queue,
 list_queue_errors), `health` (check_vpn, diagnose_dead_download, check_storage_pools, check_disk_space, check_indexers), `audit` (check_seerr_drift,
 check_app_versions, list_partial_files, get_now_playing), `subtitles` (check_subtitles, find_subtitles, request_action) and `search`
@@ -261,6 +263,10 @@ proposal, and lab-agent hands the proposals to pete-bot with the answer. Three a
 | Action | Runs | Confirm |
 |---|---|---|
 | `subtitles` for one title that resolved to one Bazarr item | `POST /v1/media/act` on lab-agent: Bazarr `PATCH /api/series` or `/api/movies` with `action=search-missing` | yes |
+| `replace` for one movie that downloaded as the wrong film | `POST /v1/media/act` on lab-agent: tracerr `request_replace_movie`, which deletes the movie's one file, blocklists the grabbed release and searches again. The card quotes the dry run, which names the file and the release | yes |
+| `grab_release` for one movie whose releases are all held back by the seeder minimum | `POST /v1/media/act` on lab-agent: tracerr `request_grab_release`, which grabs the one release Radarr rejected only for too few seeders. The card names the release and its seeders; tracerr refuses if the release changed since the dry run, if any other rejection applies, or if the movie has a file | yes |
+| `plex_refresh` for one title that Radarr or Sonarr has and Plex does not show | `POST /v1/media/act` on lab-agent: tracerr `request_plex_refresh`, which scans the title's whole library section (`Movies` or `TV Shows`) on both Plex servers. It deletes nothing, and a scan that one server refuses counts as failed. The card quotes the dry run | yes |
+| `seerr_sync` when a title is in Plex but seerr shows it missing or partially available | `POST /v1/media/act` on lab-agent: tracerr `request_seerr_sync`, which starts seerr's `availability-sync` job and no other. It takes no title, refuses while the job runs, and reports that the sync started, not that it finished. The card quotes the dry run | yes |
 | `update_check` for one target | the `/update check` workflow run, followed in the DM | no, it reads and changes nothing |
 | `update_apply` for one target | the `/update apply` workflow run, with force off | yes |
 
@@ -270,6 +276,20 @@ owner only, and removes the buttons first. A restart empties the store, and old 
 they expired. The Bazarr key (`LAB_BAZARR_KEY`) lives in lab-agent's env and never reaches
 pete-bot or the model. Without it there are no subtitle tools and `/v1/media/act` answers 404.
 Refreshing Plex is not offered yet: it needs a Plex token and its own proposal.
+
+## media-doctor: the read-only "why is this missing" check
+
+`src/doctor/` is its own process (`bun run build:doctor-binary`), bound to 127.0.0.1. It holds six tracerr reads and no write tool: `check_storage_pools`, `check_disk_space`, `check_vpn`, `check_indexers`, `list_queue_errors` and, when you name a title, `trace_request`. The code runs them together and returns them in that order, with tracerr's text for each with a count of what it read. A check that fails is `unreadable`, never a pass. A keyword match on tracerr's text flags a check, and no match never reads as healthy: the summary says to read each note. Reading nothing returns 502. No model picks a check or writes the verdict.
+
+`POST /v1/diagnose` takes `{ title?, season?, episode? }` and a bearer token. An empty `DOCTOR_TOKEN` stops startup. lab-agent offers one more tool, `ask_doctor`, when `LAB_DOCTOR_TOKEN` is set. It sits beside the existing tracerr reads and replaces none of them; removing the single reads from lab-agent is a separate decision. The `doctor` kit holds it, so `LAB_MEDIA_TOOLKITS` must name `doctor` (or be unset) to offer it. Any fix still goes through the existing Confirm card.
+
+| Variable | Process | Effect |
+|---|---|---|
+| `DOCTOR_TOKEN`, `DOCTOR_TRACERR_TOKEN` | doctor | Required. Bearer for callers, and the doctor's own tracerr read token. |
+| `DOCTOR_PORT`, `DOCTOR_TRACERR_URL` | doctor | Default 8241 and `http://192.168.50.237:8237`. |
+| `LAB_DOCTOR_URL`, `LAB_DOCTOR_TOKEN` | lab-agent | Default `http://127.0.0.1:8241`. The token turns `ask_doctor` on. |
+
+The systemd unit and the secrets for 237 are not part of this change.
 
 ## The nightly drift check (PET-671)
 
@@ -436,6 +456,7 @@ holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at lab-agent's startup
 | `UPDATES_WORKFLOW` | No | `media-updates.yml` | The workflow `/update` dispatches |
 | `GITHUB_KEYS_TOKEN` | No | — | Token the dashboard's Secrets API dispatches `keys.yml` with. Fine-grained, limited to `PeteDio-Labs/petedio-iac`, Actions read and write. With `KEYS_ADMIN_EMAILS`, it turns `/api/keys` on; either one empty leaves it answering 404 |
 | `KEYS_ADMIN_EMAILS` | No | — | Comma-separated emails allowed to use `/api/keys`. They must also pass the dashboard's Access check |
+| `LOKI_URL` | No | — | Loki base URL. With it, the dashboard feed carries an `llm` section read from `{job="llm-gateway"}` (the last 24 hours, cached for a minute), and the Health tab lists the newest model calls. Empty leaves the table out. The records hold lengths and hashes, never text |
 | `KEYS_REPO`, `KEYS_WORKFLOW` | No | `PeteDio-Labs/petedio-iac`, `keys.yml` | The workflow the Secrets API dispatches |
 | `UPDATES_FIND_TIMEOUT_MS` | No | `90000` | How long a dispatched run may take to appear |
 | `UPDATES_RUN_TIMEOUT_MS` | No | `1800000` | How long `/update` follows a run |
@@ -499,6 +520,7 @@ To turn it on, set `REPORTS_MODE=on` and these variables:
 |---|---|
 | `WEEKLY_REPORT_DIR` | Directory for the `<monday>.json` files. Empty turns the feature off. |
 | `WEEKLY_ACCESS_TEAM_DOMAIN`, `WEEKLY_ACCESS_AUD`, `WEEKLY_ACCESS_EMAILS` | The Cloudflare Access application that fronts the dashboard. All three are required: the dashboard never starts without them. |
+| `WEEKLY_ACCESS_AGENTS` | Optional. `<32 hex>.access=<name>` pairs for Access service tokens, such as the staging site's proxy. An agent can send GET requests only; the summary route refuses it. |
 | `WEEKLY_DASH_HOST`, `WEEKLY_DASH_PORT` | Listener address. Default `127.0.0.1:3018`. |
 | `WEEKLY_OLLAMA_URL` | Default `http://192.168.50.246:11434`. |
 
@@ -506,7 +528,11 @@ If Qwen cannot answer, the week keeps its count and shows "Summary not generated
 
 ## Secrets API (dashboard)
 
+The feed's `backups`, `history` and `triage` sections come from three places. `backups` is the newest backup copy per guest, read by lab-agent from Proxmox (`GET /v1/backups`, the ask bearer, cached 5 minutes) and left out of the feed when the read fails. `history` and `triage` come from `dashboard-ledger.json` beside the report store (`src/reports/ledger.ts`), which a sampler fills every 5 minutes: alerts per day, one uptime cell per service per half hour, and the incident counts since the ledger began. CVE days come from the hub's daily records. Triage is not wired into the alert path, so every incident counts as sent plain unless a held DOWN carried a card. No failover drill is recorded anywhere, so the drill list is empty.
+
 `/api/keys` serves the dashboard's Secrets screen, on the same listener and behind the same Access check as the rest of the dashboard.
+
+With the token and admin list set, pete-bot also starts `keys.yml` `list` 90 seconds after start and every 6 hours, and keeps the parsed result in `keys-list.json` beside the report store (`src/keys/cache.ts`, `src/keys/refresh.ts`). A finished `list` read through `/api/keys` refreshes it too. `/api/dashboard` carries it as the `keys` section, so the read-only staging screen can show it. The section holds names, owners and dates; no key value is read here. A run that fails leaves the last good list in place and logs why.
 
 | Route | Does |
 |---|---|

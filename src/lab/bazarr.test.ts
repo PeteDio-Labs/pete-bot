@@ -286,3 +286,247 @@ describe('the dry run before a download card', () => {
     expect((await callTool(t2, { action: 'download', title: 'Never After Dark' })).ok).toBe(false);
   });
 });
+
+describe('replacing a wrong movie', () => {
+  const ASK = 'a'.repeat(40);
+  const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };
+  const proposalOf = (text: string) => (JSON.parse(text) as { data: { proposal: Record<string, unknown> } }).data.proposal;
+  const bodies: Array<Record<string, unknown>> = [];
+  const tracerr = (text: string, status = 200) => ({
+    baseUrl: 'http://t',
+    token: 'x',
+    fetch: (async (u: string, init: { body: string }) => {
+      bodies.push({ url: u, ...JSON.parse(init.body) });
+      return new Response(JSON.stringify(status === 200 ? { ok: true, result: { tool: 'request_replace_movie', timing: { toolMs: 3 }, text } } : { ok: false, error: text }), { status });
+    }) as never,
+  });
+  const details = { file_id: 70, grab_id: 900, file: 'Never After Dark (2026)/x.mkv', size: 2147483648, release: 'N.A.D.1080p' };
+  const DRY = `Dry run: would delete the file Never After Dark (2026)/x.mkv (2.0 GiB) of "Never After Dark", blocklist the release "N.A.D.1080p", and search for a different one.\nDETAILS ${JSON.stringify(details)}`;
+
+  it('dry-runs first and carries the file and grab ids on the card', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'replace', title: 'Never After Dark' });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'replace', title: 'Never After Dark', confirm: true, fileId: 70, grabId: 900, release: 'N.A.D.1080p', file: 'Never After Dark (2026)/x.mkv' });
+    expect(bodies.at(-1)).toMatchObject({ url: 'http://t/api/tool/request_replace_movie', title: 'Never After Dark', dry_run: true });
+  });
+  it('makes no card when tracerr refuses, omits the ids, or the title is a show', async () => {
+    const refuse = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Radarr has no file for "Never After Dark", so there is nothing to replace. Nothing was changed.'));
+    expect((await callTool(refuse, { action: 'replace', title: 'Never After Dark' })).ok).toBe(false);
+    expect((await callTool(refuse, { action: 'replace', title: 'Never After Dark', kind: 'series' })).ok).toBe(false);
+    const noIds = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Dry run: would delete the file x of "Y", blocklist the release "Z", and search for a different one.'));
+    expect((await callTool(noIds, { action: 'replace', title: 'Never After Dark' })).ok).toBe(false);
+  });
+  it('makes no card without tracerr configured', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never });
+    expect((await callTool(t, { action: 'replace', title: 'Never After Dark' })).ok).toBe(false);
+  });
+  it('sends the dry run\'s ids on the live call and reports only a real deletion as done', async () => {
+    const { replaceMovieViaTracerr } = await import('./tools/tracerr.js');
+    const t = { fileId: 70, grabId: 900 };
+    expect(await replaceMovieViaTracerr(tracerr('Radarr accepted: deleted the file x of "Y", blocklisted "Z", and queued a search for a replacement.'), 'Y', t)).toContain('deleted');
+    expect(bodies.at(-1)).toMatchObject({ title: 'Y', expect_file_id: 70, expect_grab_id: 900, dry_run: false });
+    await expect(replaceMovieViaTracerr(tracerr('The file or release of "Y" changed since the dry run, so nothing was changed.'), 'Y', t)).rejects.toThrow('did not replace');
+    await expect(replaceMovieViaTracerr(tracerr('forbidden', 403), 'Y', t)).rejects.toThrow('write callers');
+  });
+  it('runs through the act endpoint with the ids, rejects a body without them, and a missing tool answers 404', async () => {
+    const act = vi.fn().mockResolvedValue('done');
+    const mk = (actReplace?: (t: string, f: number, g: number) => Promise<string>) =>
+      createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actReplace, actBazarr: undefined });
+    const req = (body: unknown = { action: 'replace', title: 'Y', fileId: 70, grabId: 900 }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
+    expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
+    expect(act).toHaveBeenCalledWith('Y', 70, 900, undefined);
+    expect((await mk(act)(req({ action: 'replace', title: 'Y' }))).status).toBe(400);
+    expect((await mk(undefined)(req())).status).toBe(404);
+  });
+  const TWINS = { data: [{ radarrId: 7, title: 'The Runner', year: '2026', missing_subtitles: [] }, { radarrId: 8, title: 'Runner', year: '2019', missing_subtitles: [] }, { radarrId: 9, title: 'Never After Dark', year: '2024', missing_subtitles: [] }] };
+  const twinRouter = () => router({ '/api/movies': () => json(TWINS) }) as never;
+
+  it('turns two movies that share a title for tracerr into a card with their years', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: twinRouter() }, tracerr(DRY));
+    const before = bodies.length;
+    const res = await callTool(t, { action: 'replace', title: 'The Runner' });
+    const p = res.ok && proposalOf(res.text);
+    expect(p).toMatchObject({ action: 'choose', confirm: false });
+    expect((p as unknown as { options: Array<{ label: string; reply: string }> }).options).toEqual([
+      { label: 'The Runner (2026)', reply: 'Replace the file of the movie The Runner (2026)' },
+      { label: 'Runner (2019)', reply: 'Replace the file of the movie Runner (2019)' },
+    ]);
+    expect(bodies.length).toBe(before); // no tracerr call: nothing to dry-run until the user picks
+  });
+  it('carries the year to tracerr once it is named, on the dry run and the card', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: twinRouter() }, tracerr(DRY));
+    const res = await callTool(t, { action: 'replace', title: 'Runner', year: 2019 });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'replace', title: 'Runner', year: 2019 });
+    expect(bodies.at(-1)).toMatchObject({ title: 'Runner', year: 2019, dry_run: true });
+  });
+  it('ignores a year the model made up, and asks which movie instead of saying it is missing', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: twinRouter() }, tracerr(DRY));
+    const res = await callTool(t, { action: 'replace', title: 'The Runner', year: 2019 });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'choose' });
+    const res2 = await callTool(t, { action: 'replace', title: 'The Runner', year: 1999 });
+    expect(res2.ok && proposalOf(res2.text)).toMatchObject({ action: 'choose' });
+    const res3 = await callTool(t, { action: 'replace', title: 'Never After Dark', year: 1999 });
+    expect(res3.ok && proposalOf(res3.text)).toMatchObject({ action: 'replace', title: 'Never After Dark' });
+  });
+  it('sends no year when the title is not shared', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: twinRouter() }, tracerr(DRY));
+    const res = await callTool(t, { action: 'replace', title: 'Never After Dark' });
+    expect(res.ok && proposalOf(res.text).year).toBeUndefined();
+    expect(bodies.at(-1)).not.toHaveProperty('year');
+  });
+  it('tells the model to answer plainly when a title is not in the library, with no card prompt', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'download', title: 'The Bear', season: 9 });
+    expect(!res.ok && res.error).toContain('is not in the library');
+    expect(!res.ok && res.error).toContain('Do not call choose');
+  });
+  it('wraps a tracerr refusal so the model answers in one plain sentence', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Radarr has no file for "Never After Dark", so there is nothing to replace. Nothing was changed.'));
+    const res = await callTool(t, { action: 'replace', title: 'Never After Dark' });
+    expect(!res.ok && res.error).toContain('Tell the user why in one plain sentence');
+  });
+});
+
+describe('refreshing Plex', () => {
+  const ASK = 'a'.repeat(40);
+  const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };
+  const proposalOf = (text: string) => (JSON.parse(text) as { data: { proposal: Record<string, unknown> } }).data.proposal;
+  const bodies: Array<Record<string, unknown>> = [];
+  const tracerr = (text: string, status = 200) => ({
+    baseUrl: 'http://t',
+    token: 'x',
+    fetch: (async (u: string, init: { body: string }) => {
+      bodies.push({ url: u, ...JSON.parse(init.body) });
+      return new Response(JSON.stringify(status === 200 ? { ok: true, result: { tool: 'request_plex_refresh', timing: { toolMs: 3 }, text } } : { ok: false, error: text }), { status });
+    }) as never,
+  });
+  const DRY = '[plex-gpu (236)] Dry run: would start a Plex scan of section "Movies" (1).\n[plex-remote (244)] Dry run: would start a Plex scan of section "Movies" (1).';
+  const LIVE = '[plex-gpu (236)] Plex accepted a scan of section "Movies" (1). It has started the scan, not finished it.\n[plex-remote (244)] Plex accepted a scan of section "Movies" (1). It has started the scan, not finished it.';
+
+  it('dry-runs first and offers a card for the title\'s section', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'plex_refresh', title: 'Never After Dark' });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'plex_refresh', section: 'Movies', title: 'Never After Dark', confirm: true });
+    expect(bodies.at(-1)).toMatchObject({ url: 'http://t/api/tool/request_plex_refresh', section: 'Movies', dry_run: true });
+  });
+  it('makes no card when one server will not scan, tracerr is refused, or tracerr is missing', async () => {
+    const half = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(`${DRY.split('\n')[0]}\n[plex-remote (244)] Failed, nothing was changed: down`));
+    expect((await callTool(half, { action: 'plex_refresh', title: 'Never After Dark' })).ok).toBe(false);
+    const denied = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('forbidden', 403));
+    expect((await callTool(denied, { action: 'plex_refresh', title: 'Never After Dark' })).ok).toBe(false);
+    expect((await callTool(proposeActionTool({ ...CFG, fetch: router() as never }), { action: 'plex_refresh', title: 'Never After Dark' })).ok).toBe(false);
+  });
+  it('reports done only when every server accepted the scan, and sends no title', async () => {
+    const { refreshPlexViaTracerr } = await import('./tools/tracerr.js');
+    expect(await refreshPlexViaTracerr(tracerr(LIVE), 'Movies')).toContain('accepted');
+    expect(bodies.at(-1)).toEqual({ url: 'http://t/api/tool/request_plex_refresh', section: 'Movies', dry_run: false });
+    await expect(refreshPlexViaTracerr(tracerr(`${LIVE.split('\n')[0]}\n[plex-remote (244)] Failed, nothing was changed: down`), 'Movies')).rejects.toThrow('every server');
+    await expect(refreshPlexViaTracerr(tracerr(''), 'Movies')).rejects.toThrow();
+    await expect(refreshPlexViaTracerr(tracerr(LIVE), 'Music' as never)).rejects.toThrow('Movies or TV Shows');
+  });
+  it('runs through the act endpoint, rejects a bad section, and a missing tool answers 404', async () => {
+    const act = vi.fn().mockResolvedValue('done');
+    const mk = (actPlexRefresh?: (s: 'Movies' | 'TV Shows') => Promise<string>) =>
+      createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actPlexRefresh, actBazarr: undefined });
+    const req = (body: unknown = { action: 'plex_refresh', section: 'TV Shows' }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
+    expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
+    expect(act).toHaveBeenCalledWith('TV Shows');
+    expect((await mk(act)(req({ action: 'plex_refresh', section: 'Music' }))).status).toBe(400);
+    expect((await mk(undefined)(req())).status).toBe(404);
+  });
+});
+
+describe('seerr availability sync', () => {
+  const ASK = 'a'.repeat(40);
+  const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };
+  const proposalOf = (text: string) => (JSON.parse(text) as { data: { proposal: Record<string, unknown> } }).data.proposal;
+  const bodies: Array<Record<string, unknown>> = [];
+  const tracerr = (text: string, status = 200) => ({
+    baseUrl: 'http://t',
+    token: 'x',
+    fetch: (async (u: string, init: { body: string }) => {
+      bodies.push({ url: u, ...JSON.parse(init.body) });
+      return new Response(JSON.stringify(status === 200 ? { ok: true, result: { tool: 'request_seerr_sync', timing: { toolMs: 3 }, text } } : { ok: false, error: text }), { status });
+    }) as never,
+  });
+  const DRY = "Dry run: would start seerr's availability-sync. It is idle now.";
+  const LIVE = 'seerr accepted availability-sync. It has started the sync, not finished it.';
+
+  it('dry-runs first and offers a title-less card', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'seerr_sync' });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'seerr_sync', confirm: true });
+    expect(bodies.at(-1)).toEqual({ url: 'http://t/api/tool/request_seerr_sync', dry_run: true });
+  });
+  it('makes no card when the dry run refuses, tracerr is refused, or tracerr is missing', async () => {
+    const running = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('availability-sync is running. Nothing was changed.'));
+    expect((await callTool(running, { action: 'seerr_sync' })).ok).toBe(false);
+    const denied = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('forbidden', 403));
+    expect((await callTool(denied, { action: 'seerr_sync' })).ok).toBe(false);
+    expect((await callTool(proposeActionTool({ ...CFG, fetch: router() as never }), { action: 'seerr_sync' })).ok).toBe(false);
+  });
+  it('reports done only when seerr accepted the job, and sends no job name', async () => {
+    const { seerrSyncViaTracerr } = await import('./tools/tracerr.js');
+    expect(await seerrSyncViaTracerr(tracerr(LIVE))).toContain('accepted');
+    expect(bodies.at(-1)).toEqual({ url: 'http://t/api/tool/request_seerr_sync', dry_run: false });
+    await expect(seerrSyncViaTracerr(tracerr('availability-sync is running. Nothing was changed.'))).rejects.toThrow('did not start');
+  });
+  it('runs through the act endpoint, rejects extra keys, and a missing tool answers 404', async () => {
+    const act = vi.fn().mockResolvedValue('done');
+    const mk = (actSeerrSync?: () => Promise<string>) =>
+      createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actSeerrSync, actBazarr: undefined });
+    const req = (body: unknown = { action: 'seerr_sync' }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
+    expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
+    expect((await mk(act)(req({ action: 'seerr_sync', job: 'other' }))).status).toBe(400);
+    expect((await mk(undefined)(req())).status).toBe(404);
+  });
+});
+
+describe('grabbing a held release', () => {
+  const ASK = 'a'.repeat(40);
+  const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };
+  const proposalOf = (text: string) => (JSON.parse(text) as { data: { proposal: Record<string, unknown> } }).data.proposal;
+  const bodies: Array<Record<string, unknown>> = [];
+  const tracerr = (text: string, status = 200) => ({
+    baseUrl: 'http://t',
+    token: 'x',
+    fetch: (async (u: string, init: { body: string }) => {
+      bodies.push({ url: u, ...JSON.parse(init.body) });
+      return new Response(JSON.stringify(status === 200 ? { ok: true, result: { tool: 'request_grab_release', timing: { toolMs: 3 }, text } } : { ok: false, error: text }), { status });
+    }) as never,
+  });
+  const details = { guid: 'g-1', indexer_id: 3, release: 'N.A.D.1080p', seeders: 2 };
+  const DRY = `Dry run: would grab "N.A.D.1080p" (2 seeders) for "Never After Dark", a release held only by the seeder minimum. 1 such release(s), 0 other release(s) are rejected for other reasons or not held.\nDETAILS ${JSON.stringify(details)}`;
+
+  it('dry-runs first and carries the guid and indexer on the card', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'grab_release', title: 'Never After Dark' });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'grab_release', title: 'Never After Dark', confirm: true, guid: 'g-1', indexerId: 3, release: 'N.A.D.1080p', seeders: 2 });
+    expect(bodies.at(-1)).toMatchObject({ url: 'http://t/api/tool/request_grab_release', title: 'Never After Dark', dry_run: true });
+  });
+  it('makes no card when tracerr refuses, omits the ids, or tracerr is missing', async () => {
+    const refuse = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Radarr found 3 release(s) for "Never After Dark" and none is held only by the seeder minimum, so nothing was changed.'));
+    expect((await callTool(refuse, { action: 'grab_release', title: 'Never After Dark' })).ok).toBe(false);
+    const noIds = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Dry run: would grab "Z" (2 seeders) for "Y", a release held only by the seeder minimum.'));
+    expect((await callTool(noIds, { action: 'grab_release', title: 'Never After Dark' })).ok).toBe(false);
+    expect((await callTool(proposeActionTool({ ...CFG, fetch: router() as never }), { action: 'grab_release', title: 'Never After Dark' })).ok).toBe(false);
+  });
+  it('sends the dry run\'s ids on the live call and reports only an accepted grab as done', async () => {
+    const { grabReleaseViaTracerr } = await import('./tools/tracerr.js');
+    const t = { guid: 'g-1', indexerId: 3 };
+    expect(await grabReleaseViaTracerr(tracerr('Radarr accepted: grabbed "Z" (2 seeders) for "Y", overriding the seeder minimum.'), 'Y', t)).toContain('grabbed');
+    expect(bodies.at(-1)).toMatchObject({ title: 'Y', expect_guid: 'g-1', expect_indexer_id: 3, dry_run: false });
+    await expect(grabReleaseViaTracerr(tracerr('The held release of "Y" changed since the dry run, so nothing was changed.'), 'Y', t)).rejects.toThrow('did not grab');
+    await expect(grabReleaseViaTracerr(tracerr('forbidden', 403), 'Y', t)).rejects.toThrow('write callers');
+  });
+  it('runs through the act endpoint with the ids, rejects a body without them, and a missing tool answers 404', async () => {
+    const act = vi.fn().mockResolvedValue('done');
+    const mk = (actGrabRelease?: (t: string, g: string, i: number) => Promise<string>) =>
+      createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actGrabRelease, actBazarr: undefined });
+    const req = (body: unknown = { action: 'grab_release', title: 'Y', guid: 'g-1', indexerId: 3 }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
+    expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
+    expect(act).toHaveBeenCalledWith('Y', 'g-1', 3);
+    expect((await mk(act)(req({ action: 'grab_release', title: 'Y' }))).status).toBe(400);
+    expect((await mk(undefined)(req())).status).toBe(404);
+  });
+});

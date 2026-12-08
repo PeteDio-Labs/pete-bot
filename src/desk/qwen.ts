@@ -9,6 +9,7 @@
  * threads and the hold label still apply. Tier 2 never reaches this pass.
  * A local 8B model reviews worse than Codex. That is the price of tier 1 not waiting on quota.
  */
+import { circuitBreaker, HttpStatusError, withRetry } from '../utils/resilience.js';
 import type { QwenVerdict } from './decide.js';
 
 export interface QwenReviewer {
@@ -42,25 +43,32 @@ export function parseVerdict(reply: string): QwenVerdict {
 }
 
 export function ollamaReviewer(s: QwenSettings, fetchImpl: typeof fetch = fetch): QwenReviewer {
+  const breaker = circuitBreaker('Ollama', { threshold: 3, openMs: 30_000 });
   return {
     async review({ title, diff }) {
       if (diff.length > s.maxDiffChars) return 'too-large';
-      const res = await fetchImpl(`${s.url}/api/chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: s.model,
-          stream: false,
-          think: false,
-          options: { temperature: 0, num_ctx: s.numCtx },
-          messages: [
-            { role: 'system', content: SYSTEM },
-            { role: 'user', content: `Title: ${title.slice(0, 200)}\n\nDiff:\n${diff}` },
-          ],
-        }),
-        signal: AbortSignal.timeout(s.timeoutMs),
-      });
-      if (!res.ok) throw new Error(`Ollama answered ${res.status}`);
+      // One try per call would turn a cold model load into a held PR. Retry, and skip fast while Ollama is down.
+      const res = await breaker.run(() =>
+        withRetry(async () => {
+          const r = await fetchImpl(`${s.url}/api/chat`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              model: s.model,
+              stream: false,
+              think: false,
+              options: { temperature: 0, num_ctx: s.numCtx },
+              messages: [
+                { role: 'system', content: SYSTEM },
+                { role: 'user', content: `Title: ${title.slice(0, 200)}\n\nDiff:\n${diff}` },
+              ],
+            }),
+            signal: AbortSignal.timeout(s.timeoutMs),
+          });
+          if (!r.ok) throw new HttpStatusError(`Ollama answered ${r.status}`, r.status);
+          return r;
+        }, { tries: 2 }),
+      );
       const body = (await res.json()) as { message?: { content?: string } };
       return parseVerdict(body.message?.content ?? '');
     },

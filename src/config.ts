@@ -35,6 +35,8 @@ interface Config {
      * and posts the recovery separately.
      */
     statePath: string;
+    /** Append-only JSONL of every alert posted, keyed by its short ID. Empty means no lookup. */
+    logPath: string;
     /**
      * PET-492 — windows in which a DOWN is held instead of sent. petedio-iac renders them
      * from the backup schedule. Empty turns the hold off. A malformed value throws at
@@ -75,6 +77,8 @@ interface Config {
    * answer. lab-agent runs the model loop and holds the read credentials; pete-bot gives it
    * none of its own. An empty token leaves /lab answering "not configured".
    */
+  /** Loki's base URL, read for the dashboard's model call table. Empty leaves that table out. */
+  lokiUrl: string;
   lab: {
     url: string;
     token: string;
@@ -146,6 +150,7 @@ export const config: Config = {
   alerts: {
     coalesceMs: parseInt(getEnvVar('ALERT_COALESCE_MS', '60000'), 10),
     statePath: getEnvVar('ALERT_STATE_PATH', ''),
+    logPath: getEnvVar('ALERT_LOG_PATH', ''),
     maintenanceWindows: parseWindows(getEnvVar('ALERT_MAINTENANCE_WINDOWS', '')),
     // The longest nightly recovery on record is 100 s, so 5 minutes suppresses every ordinary night.
     maintenanceDeadlineMs: positiveInt('ALERT_MAINTENANCE_DEADLINE_MS', '300000'),
@@ -167,6 +172,7 @@ export const config: Config = {
     workflow: getEnvVar('KEYS_WORKFLOW', 'keys.yml'),
     admins: getEnvVar('KEYS_ADMIN_EMAILS', '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
   },
+  lokiUrl: getEnvVar('LOKI_URL', ''),
   lab: {
     url: getEnvVar('LAB_AGENT_URL', 'http://127.0.0.1:3016'),
     token: getEnvVar('LAB_ASK_TOKEN', ''),

@@ -42,9 +42,26 @@ jobs:
           repository: PeteDio-Labs/petedio-iac
           path: iac
 
+      # petedio-llm, the model gateway (PET-964). A repo pinned to a commit, so a push
+      # there never reaches 237 without a change to this file. The play installs it only when
+      # kv/services/llm-gateway is seeded; the binary is built either way, as lab-agent's is.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          repository: PeteDio-Labs/llm-gateway
+          ref: 78a4abee3ace26d90b11e288a3d55d32fb7c7bfc
+          path: llm
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+
+      - name: Compile the llm-gateway binary
+        working-directory: llm
+        run: |
+          bun install --frozen-lockfile
+          bun run build:binary
+          test -x dist/petedio-llm
+          file dist/petedio-llm | grep -qi 'x86-64\|x86_64'
 
       - name: Compile the standalone binary
         working-directory: pete-bot
@@ -58,6 +75,11 @@ jobs:
           bun run build:lab-binary
           test -x dist/lab-agent
           file dist/lab-agent | grep -qi 'x86-64\|x86_64'
+          # media-doctor (PET-976): the read-only diagnosis process. Built always; the play installs it only
+          # when kv/services/lab-agent-doctor is seeded.
+          bun run build:doctor-binary
+          test -x dist/media-doctor
+          file dist/media-doctor | grep -qi 'x86-64\|x86_64'
 
       # vault-action's caCertificate wants BASE64-encoded PEM and cannot read a file.
       - name: Encode Vault CA
@@ -235,6 +257,22 @@ jobs:
             kv/data/services/lab-agent ask_token | LAB_ASK ;
             kv/data/services/lab-agent vault_token | LAB_VAULT_TOKEN
 
+      # media-doctor's bearer (PET-976). A path of its own, because a present path missing a field fails the read.
+      - name: Vault — the media-doctor token, an absent path is allowed
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/lab-agent-doctor token | DOCTOR_TOKEN ;
+            kv/data/services/lab-agent-doctor tracerr_token | DOCTOR_TRACERR_TOKEN
+
       - name: Vault — the lab-agent Proxmox token, an absent path is allowed
         uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
         with:
@@ -310,6 +348,25 @@ jobs:
           secrets: |
             kv/data/services/lab-agent-media mtrace_token | LAB_MTRACE_TOKEN ;
             kv/data/services/lab-agent-media bazarr_key | LAB_BAZARR_KEY
+
+      # llm-gateway's bearer (PET-964). continue-on-error because pete-bot-cd cannot read the path until
+      # the vault-config apply lands, and a refused read then must not fail every deploy. The play
+      # is the guard: once llm-gateway is installed, a deploy that arrives without the token fails
+      # at "Fail when llm-gateway is installed but its token did not arrive".
+      - name: Vault — the llm-gateway bearer, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/llm-gateway ask_token | LLM_GATEWAY_TOKEN
 
       # No long-lived key. The job signs a fresh ed25519 key as the Vault SSH role `deploy-pete-bot`:
       # a 30-minute certificate that opens root on 237 only, and only from the runners
@@ -390,6 +447,15 @@ jobs:
               # .get for the same reason. Empty keeps the media assistant off (PET-869).
               "lab_agent_mtrace_token":     os.environ.get("LAB_MTRACE_TOKEN", ""),
               "lab_agent_bazarr_key":       os.environ.get("LAB_BAZARR_KEY", ""),
+              # .get for the same reason. Empty leaves llm-gateway uninstalled (PET-964). The binary path
+              # goes with the token, because the play refuses one without the other.
+              # .get for the same reason. Empty leaves media-doctor uninstalled (PET-976). The binary path goes
+              # with the token, because the play refuses one without the other.
+              "media_doctor_token":         os.environ.get("DOCTOR_TOKEN", ""),
+              "media_doctor_tracerr_token": os.environ.get("DOCTOR_TRACERR_TOKEN", ""),
+              "media_doctor_binary_src":    "/src/dist/media-doctor" if os.environ.get("DOCTOR_TOKEN") else "",
+              "llm_gateway_ask_token":      os.environ.get("LLM_GATEWAY_TOKEN", ""),
+              "llm_gateway_binary_src":     "/llm/dist/petedio-llm" if os.environ.get("LLM_GATEWAY_TOKEN") else "",
               "ansible_ssh_private_key_file": "/key",
           }, open(os.environ["OUT"], "w"))
           PY
@@ -422,6 +488,7 @@ jobs:
             -v "$PWD/iac:/iac:ro" \
             -v "$PWD/pete-bot/scripts:/scripts:ro" \
             -v "$PWD/pete-bot:/src:ro" \
+            -v "$PWD/llm:/llm:ro" \
             -v "$RUNNER_TEMP/lxc_ssh_key:/key:ro" \
             -v "$RUNNER_TEMP/lxc_ssh_key-cert.pub:/key-cert.pub:ro" \
             -v "$RUNNER_TEMP/extra.json:/extra.json:ro" \

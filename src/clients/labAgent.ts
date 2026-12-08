@@ -5,6 +5,8 @@
  * ⚠ ONLY THE ASK BEARER CROSSES. lab-agent holds its own read credentials and its own
  * model access; pete-bot sends a question and nothing else.
  */
+
+import { outboundRequestIdHeaders } from '../utils/requestId.js';
 export interface LabAnswer {
   answer: string;
   turns: number;
@@ -28,7 +30,7 @@ export async function askLab(question: string, cfg: LabClientConfig, fetchImpl: 
   try {
     res = await fetchImpl(`${cfg.url.replace(/\/$/, '')}/v1/ask`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json', ...outboundRequestIdHeaders() },
       body: JSON.stringify({ question }),
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
