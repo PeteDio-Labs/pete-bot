@@ -12,6 +12,8 @@ export const CASES: Array<{ question: string; expect: string[] }> = [
   { question: 'Does seerr agree with Sonarr?', expect: ['check_seerr_drift'] },
   { question: 'Who is watching Plex?', expect: ['get_now_playing'] },
   { question: 'Are the ZFS pools healthy?', expect: ['check_storage_pools'] },
+  { question: 'Are the NFS mounts okay?', expect: ['check_mounts'] },
+  { question: 'Why did nothing download this week?', expect: ['diagnose_missing'] },
   { question: 'How much disk space is left?', expect: ['check_disk_space'] },
   { question: 'Are the indexers working?', expect: ['check_indexers'] },
   { question: 'Does anything need an update?', expect: ['check_app_versions'] },

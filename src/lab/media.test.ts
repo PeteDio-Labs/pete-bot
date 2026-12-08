@@ -17,9 +17,9 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const find = (name: string, fetchImpl: typeof fetch) => tracerrTools({ ...CFG, fetch: fetchImpl }).find((t) => t.name === name)!;
 
 describe('tracerr tools', () => {
-  it('offers exactly the thirteen read tools', () => {
+  it('offers exactly the fifteen read tools', () => {
     expect(TRACERR_SPECS.map((s) => s.name).sort()).toEqual(
-      ['check_app_versions', 'check_disk_space', 'check_indexers', 'check_seerr_drift', 'check_storage_pools', 'check_vpn', 'diagnose_dead_download', 'find_in_library', 'get_now_playing', 'list_partial_files', 'list_queue', 'list_queue_errors', 'trace_request'],
+      ['check_app_versions', 'check_disk_space', 'check_indexers', 'check_mounts', 'check_seerr_drift', 'check_storage_pools', 'check_vpn', 'diagnose_dead_download', 'diagnose_missing', 'find_in_library', 'get_now_playing', 'list_partial_files', 'list_queue', 'list_queue_errors', 'trace_request'],
     );
   });
 

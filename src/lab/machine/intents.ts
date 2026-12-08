@@ -11,7 +11,7 @@
 export const READ_INTENTS: Record<string, { tools: readonly string[]; required: readonly string[]; defaults: readonly string[]; hint: string }> = {
   missing: {
     hint: 'why a title or the stack is missing things, or nothing is downloading',
-    tools: ['ask_doctor', 'trace_request', 'list_queue_errors', 'check_vpn', 'check_indexers', 'check_storage_pools', 'check_disk_space', 'diagnose_dead_download', 'find_in_library'],
+    tools: ['ask_doctor', 'trace_request', 'list_queue_errors', 'check_vpn', 'check_indexers', 'check_storage_pools', 'check_mounts', 'check_disk_space', 'diagnose_dead_download', 'find_in_library'],
     required: ['ask_doctor'],
     defaults: ['ask_doctor', 'trace_request'],
   },
@@ -29,7 +29,7 @@ export const READ_INTENTS: Record<string, { tools: readonly string[]; required: 
   },
   health: {
     hint: 'is the VPN, storage, indexers or an app healthy, versions, seerr drift',
-    tools: ['check_vpn', 'check_storage_pools', 'check_disk_space', 'check_indexers', 'check_app_versions', 'check_seerr_drift', 'list_partial_files', 'get_now_playing', 'ask_doctor'],
+    tools: ['check_vpn', 'check_storage_pools', 'check_mounts', 'check_disk_space', 'check_indexers', 'check_app_versions', 'check_seerr_drift', 'list_partial_files', 'get_now_playing', 'ask_doctor'],
     required: [],
     defaults: ['check_vpn', 'check_storage_pools', 'check_indexers'],
   },
