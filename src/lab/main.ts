@@ -23,7 +23,7 @@ import { StagingClock, alertText, type GuestReading, type StagingState } from '.
 import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, type DriftOutcome } from './drift.js';
 import { readKuma } from './tools/kuma.js';
 import { httpProbeTool } from './tools/http.js';
-import { grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
+import { blocklistViaTracerr, grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { queryLogsTool, traceRequestTool } from './tools/loki.js';
 import { alertTool } from './tools/alerts.js';
@@ -239,6 +239,7 @@ const handler = createLabHandler({
   machine: cfg.machine,
   actDownload: cfg.tracerr ? (title, season, kind) => searchMissingViaTracerr(cfg.tracerr!, title, season, { kind }) : undefined,
   actReplace: cfg.tracerr ? (title, fileId, grabId, year) => replaceMovieViaTracerr(cfg.tracerr!, title, { fileId, grabId, ...(year !== undefined ? { year } : {}) }) : undefined,
+  actBlocklist: cfg.tracerr ? (title, queueIds) => blocklistViaTracerr(cfg.tracerr!, title, queueIds) : undefined,
   actGrabRelease: cfg.tracerr ? (title, guid, indexerId) => grabReleaseViaTracerr(cfg.tracerr!, title, { guid, indexerId }) : undefined,
   actPlexRefresh: cfg.tracerr ? (section) => refreshPlexViaTracerr(cfg.tracerr!, section) : undefined,
   actSeerrSync: cfg.tracerr ? () => seerrSyncViaTracerr(cfg.tracerr!) : undefined,

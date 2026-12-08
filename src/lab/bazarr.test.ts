@@ -530,3 +530,55 @@ describe('grabbing a held release', () => {
     expect((await mk(undefined)(req())).status).toBe(404);
   });
 });
+
+describe('blocklisting failing downloads', () => {
+  const ASK = 'a'.repeat(40);
+  const noTool: LabTool = { name: 'x', description: 'd', input: z.object({}), run: async () => ({ source: 's', data: {} }) };
+  const proposalOf = (text: string) => (JSON.parse(text) as { data: { proposal: Record<string, unknown> } }).data.proposal;
+  const bodies: Array<Record<string, unknown>> = [];
+  const tracerr = (text: string, status = 200) => ({
+    baseUrl: 'http://t',
+    token: 'x',
+    fetch: (async (u: string, init: { body: string }) => {
+      bodies.push({ url: u, ...JSON.parse(init.body) });
+      return new Response(JSON.stringify(status === 200 ? { ok: true, result: { tool: 'request_blocklist', timing: { toolMs: 3 }, text } } : { ok: false, error: text }), { status });
+    }) as never,
+  });
+  const DRY = 'Dry run: would remove and blocklist 2 release(s) for "Never After Dark" in radarr: Rel A; Rel B.\nDETAILS {"service":"radarr","queue_ids":[5,12]}';
+
+  it('dry-runs first and carries the queue ids on the card', async () => {
+    const t = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr(DRY));
+    const res = await callTool(t, { action: 'blocklist', title: 'Never After Dark' });
+    expect(res.ok && proposalOf(res.text)).toMatchObject({ action: 'blocklist', title: 'Never After Dark', confirm: true, queueIds: [5, 12] });
+    expect(bodies.at(-1)).toMatchObject({ url: 'http://t/api/tool/request_blocklist', title: 'Never After Dark', dry_run: true });
+  });
+  it('makes no card when tracerr refuses, omits the ids, sends too many, or tracerr is missing', async () => {
+    const none = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('radarr has 1 queue item(s) for "Never After Dark" and none is failing, so nothing was changed.'));
+    expect((await callTool(none, { action: 'blocklist', title: 'Never After Dark' })).ok).toBe(false);
+    const noIds = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Dry run: would remove and blocklist 1 release(s) for "Y" in radarr: A.'));
+    expect((await callTool(noIds, { action: 'blocklist', title: 'Never After Dark' })).ok).toBe(false);
+    const many = proposeActionTool({ ...CFG, fetch: router() as never }, tracerr('Dry run: would remove and blocklist 6 release(s) for "Y" in radarr: A.\nDETAILS {"service":"radarr","queue_ids":[1,2,3,4,5,6]}'));
+    expect((await callTool(many, { action: 'blocklist', title: 'Never After Dark' })).ok).toBe(false);
+    expect((await callTool(proposeActionTool({ ...CFG, fetch: router() as never }), { action: 'blocklist', title: 'Never After Dark' })).ok).toBe(false);
+  });
+  it('sends the dry run\'s ids on the live call and reports only an accepted removal as done', async () => {
+    const { blocklistViaTracerr } = await import('./tools/tracerr.js');
+    expect(await blocklistViaTracerr(tracerr('radarr accepted removal and blocklisting of 2 of 2 release(s) for "Y": A; B. It searches for a replacement on its own.'), 'Y', [5, 12])).toContain('accepted removal');
+    expect(bodies.at(-1)).toMatchObject({ title: 'Y', expect_queue_ids: [5, 12], dry_run: false });
+    await expect(blocklistViaTracerr(tracerr('The failing items of "Y" changed since the dry run, so nothing was changed. Run a dry run again.'), 'Y', [5])).rejects.toThrow('did not blocklist');
+    await expect(blocklistViaTracerr(tracerr('radarr accepted removal and blocklisting of 0 of 1 release(s) for "Y". Failed: A.'), 'Y', [5])).rejects.toThrow('did not blocklist');
+    await expect(blocklistViaTracerr(tracerr('forbidden', 403), 'Y', [5])).rejects.toThrow('write callers');
+    await expect(blocklistViaTracerr(tracerr(''), 'Y', [])).rejects.toThrow('queue ids');
+  });
+  it('runs through the act endpoint with the ids, rejects a body without them, and a missing tool answers 404', async () => {
+    const act = vi.fn().mockResolvedValue('done');
+    const mk = (actBlocklist?: (t: string, q: number[]) => Promise<string>) =>
+      createLabHandler({ askToken: ASK, tools: new Map([['x', noTool]]), callModel: async () => ({ content: [], stop_reason: 'end_turn' }), model: 'm', checks: {}, actBlocklist, actBazarr: undefined });
+    const req = (body: unknown = { action: 'blocklist', title: 'Y', queueIds: [5, 12] }) => new Request('http://127.0.0.1:3016/v1/media/act', { method: 'POST', headers: { authorization: `Bearer ${ASK}` }, body: JSON.stringify(body) });
+    expect(await (await mk(act)(req())).json()).toEqual({ ok: true, message: 'done' });
+    expect(act).toHaveBeenCalledWith('Y', [5, 12]);
+    expect((await mk(act)(req({ action: 'blocklist', title: 'Y' }))).status).toBe(400);
+    expect((await mk(act)(req({ action: 'blocklist', title: 'Y', queueIds: [] }))).status).toBe(400);
+    expect((await mk(undefined)(req())).status).toBe(404);
+  });
+});
