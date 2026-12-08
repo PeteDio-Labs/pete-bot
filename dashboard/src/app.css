@@ -72,3 +72,5 @@
 @media (max-width: 30rem) { .dash-acts { grid-template-columns: 1fr; } }
 .dash-keybar .dash-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
 .dash-keybar .dash-actions .toon-btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; text-align: center; white-space: nowrap; padding-inline: .5rem; }
+/* A greyed button and the line that says why, stacked so the reason wraps under the button. */
+.dash-off { display: grid; gap: .375rem; justify-items: start; }
