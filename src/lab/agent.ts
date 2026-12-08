@@ -25,6 +25,7 @@
  * WHY NO SDK. The loop keeps the Messages shape, and ollama.ts translates it. One POST and
  * four response fields need only native fetch, so the dependency list stays as it is.
  */
+import { knownFixesBlock } from './knownFixes.js';
 import { callTool, type LabTool } from './tools/index.js';
 import { toolDefinitions } from './tools/index.js';
 import { PROPOSE_TOOL, type Proposal } from './tools/propose.js';
@@ -38,8 +39,6 @@ export const MAX_TOKENS = 1024;
 // The deadline is checked between turns, and one turn's reads can take about 30 s more
 // (each tool has its own timeout), so it sits well inside pete-bot's 120 s wait.
 export const ASK_DEADLINE_MS = 80_000;
-
-import { knownFixesBlock } from './knownFixes.js';
 
 export const SYSTEM_PROMPT = `You answer questions about Pedro's homelab: where a service runs, whether it is up, what changed, and which PET work item touched it.
 
