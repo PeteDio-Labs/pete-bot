@@ -21,13 +21,12 @@ pass-through and the `incomplete` mark: they enforce safety, not model weakness.
 
 ## Filter tool output before it reaches the model
 
-Every tool result enters the context. A queue list of 200 rows costs tokens on an 8B model to
-answer one question. The article's largest gain came from letting the model filter results before
-they entered context. Do this in steps:
-
-1. Add `limit` and `fields` arguments to `list_queue`, `list_queue_errors` and `list_partial_files`.
-2. Cut a result to a stated cap in `callTool`, with a line that says how many rows it dropped.
-3. Add a read-only filter tool, only after step 2 shows the cap is not enough.
+Every tool result enters the context, and a long list costs tokens on an 8B model. The article's
+largest gain came from filtering results before they entered context. `capText` and
+`capEnvelope` in `src/mcp-kit/tool.ts` already cap each result at a byte limit and say how
+many bytes they dropped, so this step is in place. Remaining idea: a `limit` argument on
+`list_queue`, `list_queue_errors` and `list_partial_files`, only if the eval shows the cap
+drops rows the model needed.
 
 ## Keep the prefix cacheable
 
@@ -38,9 +37,9 @@ they entered context. Do this in steps:
 - Read `usage.cacheRead` in the ledger row. A value of zero for a hosted model means the prefix
   is under the model's minimum or something in it changes per call.
 
-## Gateway follow-up
+## Gateway cache accounting
 
-`llm-gateway` sends no `cache_control` on hosted calls and prices cache reads at the full input
-rate. Ollama has no such cache. Before hosted use grows, add cache read and write tokens to
-`CallRecord`, and price them at the cached rate in `costUsd`. This touches the cost cap, so it
-needs its own PR and a test on the price table.
+`llm-gateway` marks the system prompt cacheable on hosted calls, records `cacheReadTokens` and
+`cacheWriteTokens`, and prices them at 10% and 125% of the input rate in `costUsd`. Check the
+ledger after a week: a hosted caller with a stable system prompt over the model's minimum length
+should show cache reads.
