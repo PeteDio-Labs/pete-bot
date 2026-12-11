@@ -1,0 +1,49 @@
+# Replay the lab-agent plan state against the live model (PET-995).
+#
+# Dispatch by hand: Actions > replay > Run workflow. It runs `bun run replay` on the homelab
+# runner, which reaches Ollama on 246, so no Mac or 247 session is needed. It calls no tool,
+# changes nothing and holds no secret: Ollama takes no token on the LAN. The run log lists every
+# case, prints how many cases it read, and the job fails below any line in THRESHOLDS
+# (src/lab/machine/replay/cases.ts). LAB_MACHINE=on waits for a green run.
+#
+# One GPU lane: the run takes about a minute of it. Dispatch it when no one is asking lab-agent.
+name: replay
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: replay-lab-agent
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    # PIN x64: [self-hosted, homelab] also matches pete-pi-1, which is arm64.
+    runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Check Ollama answers
+        env:
+          LAB_OLLAMA_URL: http://192.168.50.246:11434
+        run: |
+          # A run that cannot reach the model would score every case as unparsed. Say so instead.
+          models="$(curl --fail --silent --show-error --max-time 10 "$LAB_OLLAMA_URL/api/tags")" || { echo "Ollama did not answer at $LAB_OLLAMA_URL, so nothing was examined."; exit 1; }
+          echo "Ollama answered; $(printf '%s' "$models" | grep -o '"name"' | wc -l) models listed."
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Replay the plan state
+        env:
+          LAB_OLLAMA_URL: http://192.168.50.246:11434
+          LAB_MODEL: qwen3:8b
+        run: bun run replay
