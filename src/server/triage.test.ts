@@ -121,3 +121,68 @@ describe('gatewayTriager timeout', () => {
     expect(called).toBe(false);
   });
 });
+
+describe('gatewayTriager hosted fallback', () => {
+  const G = { url: 'http://127.0.0.1:3100', token: 'g'.repeat(40) };
+  const S = { url: 'http://o:11434', model: 'qwen3:8b', timeoutMs: 1000 };
+  const H = { provider: 'haiku' as const, timeoutMs: 1000 };
+  const failed = JSON.stringify({ ok: false, text: '', record: { result: 'error', error: 'EHOSTUNREACH: Unable to connect' } });
+  const routes = (ask: () => Response) => {
+    const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const f = (async (u: string, init: RequestInit) => {
+      seen.push({ url: u, body: JSON.parse(String(init.body)) });
+      return u.endsWith('/v1/chat') ? new Response(failed, { status: 502 }) : ask();
+    }) as unknown as typeof fetch;
+    return { f, seen };
+  };
+  test('asks haiku through the gateway when the local model failed there, and marks the hint hosted', async () => {
+    const { f, seen } = routes(() => new Response(JSON.stringify({ ok: true, text: '{"act":true,"why":"host down","step":"Check pve01"}' })));
+    const r = await gatewayTriager(G, S, null, f, H)({ monitor: 'm', detail: 'd' });
+    expect(r).toEqual({ act: true, why: 'host down', step: 'Check pve01', by: 'hosted' });
+    expect(seen.map((x) => x.url)).toEqual(['http://127.0.0.1:3100/v1/chat', 'http://127.0.0.1:3100/v1/ask']);
+    expect(seen[1]!.body).toMatchObject({ caller: 'kuma-triage', provider: 'haiku', priority: 0 });
+    expect(Object.keys(seen[1]!.body).sort()).toEqual(['caller', 'maxTokens', 'priority', 'prompt', 'provider', 'requestId', 'system']);
+    expect(triageNote(r)).toContain('hosted model (unverified)');
+  });
+  test('stays local only when the fallback is off', async () => {
+    const { f, seen } = routes(() => new Response('{}'));
+    await expect(gatewayTriager(G, S, null, f)({ monitor: 'm', detail: 'd' })).rejects.toThrow('502');
+    expect(seen.length).toBe(1);
+  });
+  test('a hosted failure throws, and an off-format hosted reply is no hint', async () => {
+    const bad = routes(() => new Response('{"ok":false,"record":{"result":"budget_blocked"}}', { status: 429 }));
+    await expect(gatewayTriager(G, S, null, bad.f, H)({ monitor: 'm', detail: 'd' })).rejects.toThrow('429');
+    const off = routes(() => new Response(JSON.stringify({ ok: true, text: 'sorry' })));
+    expect(await gatewayTriager(G, S, null, off.f, H)({ monitor: 'm', detail: 'd' })).toBeNull();
+  });
+  test.each([
+    [400, '{"error":"unknown field: x"}'],
+    [401, '{"error":"unauthorized"}'],
+    [502, '<html>bad gateway</html>'],
+    [502, '{"ok":false,"record":{"result":"budget_blocked"}}'],
+  ])('a %i that is not a recorded local failure sends nothing to the hosted lane', async (status, body) => {
+    const seen: string[] = [];
+    const f = (async (u: string) => { seen.push(u); return new Response(body, { status }); }) as unknown as typeof fetch;
+    await expect(gatewayTriager(G, S, null, f, H)({ monitor: 'm', detail: 'd' })).rejects.toThrow(String(status));
+    expect(seen).toEqual(['http://127.0.0.1:3100/v1/chat']);
+  });
+  test('a late local answer never reaches the hosted lane', async () => {
+    let n = 0;
+    const f = (async () => { n++; throw new DOMException('timed out', 'TimeoutError'); }) as unknown as typeof fetch;
+    await expect(gatewayTriager(G, S, null, f, H)({ monitor: 'm', detail: 'd' })).rejects.toThrow('no answer');
+    expect(n).toBe(1);
+  });
+  test('triagerFromEnv turns it on only for TRIAGE_HOSTED_FALLBACK=haiku', async () => {
+    const orig = globalThis.fetch;
+    const seen: string[] = [];
+    globalThis.fetch = (async (u: string) => { seen.push(String(u)); return String(u).endsWith('/v1/chat') ? new Response(failed, { status: 502 }) : new Response(JSON.stringify({ ok: true, text: '{"act":false,"why":"blip","step":""}' })); }) as unknown as typeof fetch;
+    const base = { TRIAGE_OLLAMA_URL: 'http://o:11434', LLM_GATEWAY_URL: G.url, LLM_GATEWAY_TOKEN: G.token };
+    try {
+      await expect(triagerFromEnv({ ...base, TRIAGE_HOSTED_FALLBACK: 'opus' })!({ monitor: 'm', detail: 'd' })).rejects.toThrow('502');
+      expect((await triagerFromEnv({ ...base, TRIAGE_HOSTED_FALLBACK: 'haiku' })!({ monitor: 'm', detail: 'd' }))?.by).toBe('hosted');
+    } finally {
+      globalThis.fetch = orig;
+    }
+    expect(seen.filter((u) => u.endsWith('/v1/ask')).length).toBe(1);
+  });
+});

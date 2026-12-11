@@ -18,6 +18,24 @@ export class GatewayUnreachable extends Error {
   override name = 'GatewayUnreachable';
 }
 
+/** The gateway answered with an error status. The call is on its record, with `result` and `error` when the body carried them. */
+export class GatewayAnswered extends Error {
+  override name = 'GatewayAnswered';
+  constructor(message: string, readonly status: number, readonly result: string | null, readonly detail: string | null) {
+    super(message);
+  }
+}
+
+function answered(status: number, text: string): GatewayAnswered {
+  let rec: { result?: unknown; error?: unknown } = {};
+  try {
+    rec = ((JSON.parse(text) as { record?: typeof rec }).record ?? {}) as typeof rec;
+  } catch {
+    // Not JSON: the status and the first characters are all there is.
+  }
+  return new GatewayAnswered(`llm gateway answered HTTP ${status}: ${text.slice(0, 200)}`, status, typeof rec.result === 'string' ? rec.result : null, typeof rec.error === 'string' ? rec.error.slice(0, 200) : null);
+}
+
 export interface ChatCall {
   caller: string;
   messages: unknown[];
@@ -71,7 +89,7 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
     throw new Error(`llm gateway call failed after the request may have been sent: ${(err as Error).message}`);
   }
   const text = await res.text();
-  if (!res.ok) throw new Error(`llm gateway answered HTTP ${res.status}: ${text.slice(0, 200)}`);
+  if (!res.ok) throw answered(res.status, text);
   let j: { text?: string; toolCalls?: OllamaLike['message']['tool_calls']; doneReason?: string | null; tokensIn?: number; tokensOut?: number };
   try {
     j = JSON.parse(text);
@@ -84,4 +102,40 @@ export async function gatewayChat(s: GatewaySettings, call: ChatCall, timeoutMs:
     prompt_eval_count: j.tokensIn ?? 0,
     eval_count: j.tokensOut ?? 0,
   };
+}
+
+export interface AskCall {
+  caller: string;
+  provider: 'ollama' | 'haiku' | 'sonnet' | 'opus';
+  system?: string;
+  prompt: string;
+  maxTokens?: number;
+  priority?: number;
+  requestId?: string;
+}
+
+/**
+ * One prompt to `POST /v1/ask`, which can name a hosted lane. Returns the reply text. Every failure throws, and
+ * none is `GatewayUnreachable`: this is itself a fallback call, so nothing falls back from it.
+ */
+export async function gatewayAsk(s: GatewaySettings, call: AskCall, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetchImpl(`${s.url}/v1/ask`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.token}`, ...outboundRequestIdHeaders() },
+      body: JSON.stringify({ ...call, requestId: call.requestId ?? crypto.randomUUID() }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    if ((err as Error).name === 'TimeoutError' || (err as Error).name === 'AbortError') throw new Error(`llm gateway gave no answer in ${timeoutMs} ms`);
+    throw new Error(`llm gateway ask failed: ${(err as Error).message}`);
+  }
+  const text = await res.text();
+  if (!res.ok) throw answered(res.status, text);
+  try {
+    return String((JSON.parse(text) as { text?: unknown }).text ?? '');
+  } catch {
+    throw new Error('llm gateway answered with a body that is not JSON');
+  }
 }
