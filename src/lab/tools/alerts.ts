@@ -1,5 +1,7 @@
 /**
- * get_alert: look up one pete-bot Discord alert by the short ID it shows (AL-7K3F9).
+ * get_alert: look up one pete-bot Discord message by the short ID it shows (AL-7K3F9). Kuma alerts
+ * carry it in the embed footer. Every other DM (/v1/notify, the reports, the merge desk) ends with a
+ * small `ref AL-XXXXX` line, and its record has kind `notify`, `report` or `desk`.
  *
  * Read-only. It reads the append-only alert log that pete-bot writes on the same host; it
  * holds no credential and calls nothing. A missing log or an unknown ID is an error that says
@@ -34,7 +36,7 @@ export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
   return {
     name: 'get_alert',
     description:
-      'Look up one pete-bot Discord alert by the ID in its footer (AL-XXXXX): the monitors, the probe message, the request ID and the time of each post or edit. ' +
+      'Look up one pete-bot Discord message by the ID in its footer or its last `ref` line (AL-XXXXX): the kind (down, up, notify, report or desk), the sender or monitors, the probe message, the request ID and the time of each post or edit. ' +
       'The result says how many log lines it examined, so an unknown ID reads as not found, not as a quiet system.',
     input,
     async run({ id: raw }: z.infer<typeof input>) {
@@ -75,6 +77,48 @@ export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
       return {
         source: `alert log: ${events.length} event(s) for ${id}, from ${examined}; related logs: ${related.note}`,
         data: { id, requestIds, events: events.slice(-MAX_EVENTS), relatedLogs: related.lines },
+      };
+    },
+  };
+}
+
+/**
+ * list_posts: what the Discord hub recently did, newest first, including what it did NOT post.
+ * It answers "why did nothing ping me" and "what has been sent today". Read-only, from the same log.
+ */
+export function listPostsTool(logPath: string): LabTool {
+  const input = z.object({
+    kind: z.enum(['down', 'up', 'info', 'notify', 'report', 'desk', 'hub']).optional().describe('Only this kind of event'),
+    outcome: z.enum(['posted', 'repeat', 'recorded', 'failed']).optional().describe('Only hub events with this outcome: posted reached Discord, recorded and repeat did not'),
+    limit: z.number().int().min(1).max(50).optional().describe('How many events, default 20'),
+  });
+  return {
+    name: 'list_posts',
+    description:
+      'List recent Discord events from the central log, newest first: Kuma alerts, notify, reports, the desk and hub posts. ' +
+      'Hub events also show severity and outcome, so a message that was recorded and not posted is visible. Look one up with get_alert and its AL- ID.',
+    input,
+    async run({ kind, outcome, limit }: z.infer<typeof input>) {
+      let tail: { lines: string[]; bytes: number; whole: boolean };
+      try {
+        tail = await readTail(logPath);
+      } catch (err) {
+        throw new LabToolError(`the alert log ${logPath} cannot be read: ${(err as Error).message}`);
+      }
+      const events: { kind?: string; outcome?: string }[] = [];
+      let unreadable = 0;
+      for (const line of tail.lines) {
+        try {
+          events.push(JSON.parse(line) as { kind?: string; outcome?: string });
+        } catch {
+          unreadable++;
+        }
+      }
+      const matched = events.filter((e) => (!kind || e.kind === kind) && (!outcome || e.outcome === outcome));
+      const shown = matched.slice(-(limit ?? 20)).reverse();
+      return {
+        source: `alert log: ${tail.lines.length} lines (${tail.whole ? 'all ' : 'last '}${tail.bytes} bytes, ${unreadable} unreadable); ${matched.length} matched, ${shown.length} shown`,
+        data: { events: shown },
       };
     },
   };

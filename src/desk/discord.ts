@@ -7,6 +7,7 @@
  */
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Client, type DMChannel } from 'discord.js';
 import type { Button, Notifier } from './desk.js';
+import { stampPost } from '../server/alertLog.js';
 
 const STYLES: Record<Button['style'], ButtonStyle> = {
   primary: ButtonStyle.Primary,
@@ -27,7 +28,9 @@ export function discordNotifier(client: Client, ownerUserId: string): Notifier {
           ]
         : [];
       // PR titles and paths are other people's text, so nothing in a DM may ping anyone.
-      await dm.send({ content: content.slice(0, 1990), components, allowedMentions: { parse: [] } });
+      const stamp = stampPost('desk', 'merge-desk', content);
+      await dm.send({ content: `${content.slice(0, 1960)}\n${stamp.line}`, components, allowedMentions: { parse: [] } });
+      stamp.record();
     },
   };
 }

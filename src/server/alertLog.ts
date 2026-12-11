@@ -34,10 +34,14 @@ export function alertShortId(key: string): string {
 export interface AlertEvent {
   ts: string;
   id: string;
-  kind: 'down' | 'up' | 'info';
+  /** `notify`, `report` and `desk` are the free-text DMs: /v1/notify, the scheduled reports and the merge desk. */
+  kind: 'down' | 'up' | 'info' | 'notify' | 'report' | 'desk' | 'hub';
   monitors: string[];
   detail: string;
   requestId?: string;
+  /** Hub events only: what the sender asked for, and what the hub did. */
+  severity?: string;
+  outcome?: string;
 }
 
 export { redact };
@@ -45,6 +49,17 @@ export { redact };
 export function alertLogPath(): string {
   if (config.alerts.logPath) return config.alerts.logPath;
   return config.alerts.statePath ? join(dirname(config.alerts.statePath), 'alert-events.jsonl') : '';
+}
+
+/**
+ * An ID for a free-text DM that is not a Kuma alert (notify, reports, the desk). Pedro asked on
+ * 2026-12-11 that everything that reaches Discord carry an ID Claude can look up. `line` goes at
+ * the end of the message, small, and `record()` runs once Discord took it, so the log holds what
+ * was shown. The body is cut and redacted like an alert's probe message.
+ */
+export function stampPost(kind: 'notify' | 'report' | 'desk', from: string, text: string): { id: string; line: string; record: () => void } {
+  const id = standaloneAlertId(from);
+  return { id, line: `-# ref ${id}`, record: () => recordAlert(kind, id, [from], text) };
 }
 
 /** One generation is kept: past this size the log moves to <path>.1 and a new one starts. */
@@ -57,7 +72,7 @@ export function standaloneAlertId(monitor: string): string {
 }
 
 /** Append one event under an ID that alertShortId made. Never throws, and never blocks the alert. */
-export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string): void {
+export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string, extra: { severity?: string; outcome?: string } = {}): void {
   try {
     const names = monitors.slice(0, 40);
     const rid = currentRequestId();
@@ -68,10 +83,11 @@ export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: stri
       monitors: names,
       detail: redact(String(detail ?? '')).slice(0, 900),
       ...(rid ? { requestId: rid } : {}),
+      ...extra,
     };
     // The journal line ships to Loki and carries request_id too, so the ID is searchable there.
     // The probe detail stays out of it.
-    logger.info(`[alert] id=${id} kind=${kind} monitors=${names.join(',')}`);
+    logger.info(`[alert] id=${id} kind=${kind} monitors=${names.join(',')}${extra.outcome ? ` outcome=${extra.outcome}` : ''}`);
     const path = alertLogPath();
     if (!path) return;
     const dir = dirname(path);

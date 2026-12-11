@@ -35,6 +35,7 @@ import { cachedServices } from '../failover/services.js';
 import { Ledger } from './ledger.js';
 import { activeBatches } from '../server/alertStore.js';
 import { createKeysClient } from '../keys/client.js';
+import { stampPost } from '../server/alertLog.js';
 
 let runner: ReportRunner | null = null;
 let state: ReportsState = { state: 'off' };
@@ -45,7 +46,11 @@ export function discordSender(client: Client, ownerUserId: string): Sender {
     async send(text) {
       const user = await client.users.fetch(ownerUserId);
       const dm = (await user.createDM()) as DMChannel;
-      for (const part of chunk(text)) await dm.send({ content: part, allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds });
+      for (const part of chunk(text)) {
+        const stamp = stampPost('report', 'reports', part);
+        await dm.send({ content: `${part}\n${stamp.line}`, allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds });
+        stamp.record();
+      }
     },
   };
 }

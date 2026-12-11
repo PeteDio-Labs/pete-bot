@@ -27,7 +27,7 @@ import { previewChangeTool } from './tools/preview.js';
 import { blocklistViaTracerr, grabReleaseViaTracerr, refreshPlexViaTracerr, replaceMovieViaTracerr, searchMissingViaTracerr, seerrSyncViaTracerr, tracerrTools } from './tools/tracerr.js';
 import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.js';
 import { queryLogsTool, traceRequestTool } from './tools/loki.js';
-import { alertTool } from './tools/alerts.js';
+import { alertTool, listPostsTool } from './tools/alerts.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { askDoctorTool } from './tools/doctor.js';
 import { proposeActionTool } from './tools/propose.js';
@@ -285,7 +285,10 @@ if (cfg.mcp) {
   const preview = previewChangeTool();
   mcpTools.set(preview.name, preview);
   if (cfg.loki) for (const t of [queryLogsTool(cfg.loki), traceRequestTool(cfg.loki)]) mcpTools.set(t.name, t);
-  if (cfg.alertLogPath) mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
+  if (cfg.alertLogPath) {
+    mcpTools.set('get_alert', alertTool(cfg.alertLogPath, cfg.loki ?? undefined));
+    mcpTools.set('list_posts', listPostsTool(cfg.alertLogPath));
+  }
   const mcpHandler = createMcpHandler({ tools: mcpTools, allowedPeer: mcpCfg.peer, verify: (jwt) => access.verify(jwt), log });
   const mcpServer = Bun.serve({
     hostname: mcpCfg.host,

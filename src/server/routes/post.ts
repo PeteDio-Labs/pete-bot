@@ -1,0 +1,84 @@
+/**
+ * POST /v1/post: the hub's front door (Pedro, 2026-12-11).
+ *
+ * Same bearer as /v1/notify. The sender names a severity; the hub decides whether the message
+ * reaches Discord, gives the event an ID, and records it either way. See src/hub/hub.ts.
+ * Response: { ok, id, outcome } where outcome is posted, repeat, recorded or failed (502).
+ */
+import type { Request, Response } from 'express';
+import { z } from 'zod';
+import type { Client, DMChannel } from 'discord.js';
+import { config } from '../../config.js';
+import { logger } from '../../utils/index.js';
+import { recordAlert, standaloneAlertId } from '../alertLog.js';
+import { RepeatGate, SEVERITIES, wantsDm, type Outcome, type Poster, type Severity } from '../../hub/hub.js';
+
+const PostSchema = z.object({
+  from: z.string().trim().min(1).max(100),
+  message: z.string().trim().min(1).max(1800),
+  // Missing means record only: a sender the policy has not met cannot ping anyone.
+  // A typo is recorded under the name sent and treated as `log`, so it never posts and never vanishes.
+  severity: z.string().trim().min(1).max(20).default('log'),
+  /** Same key, same problem: a repeat inside six hours is recorded and not posted again. */
+  key: z.string().trim().min(1).max(200).optional(),
+});
+
+/** The bot this process runs, as the DM poster. */
+export function discordPoster(client: Client, ownerUserId: string): Poster {
+  return {
+    async post(text) {
+      const user = await client.users.fetch(ownerUserId);
+      const dm = (await user.createDM()) as DMChannel;
+      // A sender can type anything, so no mention in it may ping anyone.
+      const sent = await dm.send({ content: text, allowedMentions: { parse: [] } });
+      return { messageId: sent.id };
+    },
+  };
+}
+
+export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatGate()) {
+  return async function postHandler(req: Request, res: Response): Promise<void> {
+    const expected = config.httpServer.notifyToken;
+    const got = (req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
+    if (!expected || got.length !== expected.length || got !== expected) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const parsed = PostSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'bad payload', detail: parsed.error.issues.slice(0, 3) });
+      return;
+    }
+    const { from, message, key } = parsed.data;
+    const sent = parsed.data.severity;
+    const severity: Severity = (SEVERITIES as readonly string[]).includes(sent) ? (sent as Severity) : 'log';
+    const gateKey = key ? JSON.stringify([from, key]) : '';
+    const id = standaloneAlertId(from);
+    const record = (outcome: Outcome): void => recordAlert('hub', id, [from], message, { severity: sent, outcome });
+
+    if (!wantsDm(severity)) {
+      record('recorded');
+      res.json({ ok: true, id, outcome: 'recorded' satisfies Outcome });
+      return;
+    }
+    if (key && gate.repeats(gateKey)) {
+      record('repeat');
+      res.json({ ok: true, id, outcome: 'repeat' satisfies Outcome });
+      return;
+    }
+    try {
+      const sent = await poster.post(`**${from}**\n${message}\n-# ref ${id}`);
+      record('posted');
+      logger.info(`/v1/post posted from ${from} as ${sent.messageId} (${id})`);
+      res.json({ ok: true, id, outcome: 'posted' satisfies Outcome, messageId: sent.messageId });
+    } catch (err) {
+      if (key) gate.forget(gateKey);
+      record('failed');
+      const detail = err instanceof Error ? err.message : String(err);
+      logger.error(`/v1/post could not post: ${detail}`);
+      res.status(502).json({ error: 'delivery failed', id, outcome: 'failed' satisfies Outcome, detail: detail.slice(0, 300) });
+    }
+  };
+}
+
+export default createPostHandler;
