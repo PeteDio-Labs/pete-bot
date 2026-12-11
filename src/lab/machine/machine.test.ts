@@ -73,6 +73,32 @@ describe('validatePlan', () => {
   });
 });
 
+describe('plan prompt and parsing (replay findings, 2026-12-11)', () => {
+  it('accepts a step written as a bare tool name', () => {
+    const p = parsePlan('{"intent":"health","steps":["check_indexers",{"tool":"check_vpn"}]}');
+    expect(p?.steps.map((s) => s.tool)).toEqual(['check_indexers', 'check_vpn']);
+  });
+  it('tells the model what replace means, to keep the season out of the title, and shows an example per hard case', async () => {
+    const m = scripted([plan({ intent: 'status', steps: [] })]);
+    await planOnly('x', ['trace_request'], m.call, 'qwen', new AbortController().signal);
+    const sys = JSON.stringify(m.bodies[0]?.system);
+    expect(sys).toContain('wrong film');
+    expect(sys).toContain('never in the title');
+    expect(sys).toContain('even for a health question');
+    for (const intent of ['replace', 'missing', 'health', 'download']) expect(sys).toContain(`\\"intent\\":\\"${intent}\\"`);
+  });
+});
+
+describe('plan prompt examples', () => {
+  it('never use a replay case as an example, so a green replay is not memorised', async () => {
+    const { CASES } = await import('./replay/cases.js');
+    const m = scripted([plan({ intent: 'status', steps: [] })]);
+    await planOnly('x', ['trace_request'], m.call, 'qwen', new AbortController().signal);
+    const sys = (m.bodies[0]?.system as Array<{ text: string }>)[0]!.text.toLowerCase();
+    for (const c of CASES) expect(sys).not.toContain(`"${c.question.toLowerCase()}"`);
+  });
+});
+
 describe('validatePlan: review fixes', () => {
   const available = new Set(['ask_doctor', 'trace_request', 'list_queue', 'check_vpn', 'check_storage_pools', 'check_indexers']);
   it('keeps a year the user typed inside the title', () => {

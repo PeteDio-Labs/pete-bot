@@ -50,21 +50,31 @@ export type MachineResult =
   | { kind: 'done'; result: AskResult & { machine: { intent: string; replans: number; modelCalls: number; notes: string[] } } };
 
 const PLAN_SYSTEM = (intents: string, tools: string) => `You plan how to answer a question about Pedro's media stack. You do not answer. Reply with one JSON object and nothing else:
-{"intent": "...", "title": "...", "steps": [{"tool": "...", "args": {}}], "ask_user": {"question": "...", "options": [{"label": "...", "reply": "..."}]}}
+{"intent": "...", "title": "...", "season": 1, "steps": ["tool_name"], "ask_user": {"question": "...", "options": [{"label": "...", "reply": "..."}]}}
 
 Intents:
 ${intents}
-- download, replace, subtitles, update: the user wants a change made. Use steps [].
+- replace: a MOVIE downloaded as the wrong film, a fake, or the wrong cut. Use steps [].
+- download: the user wants a movie or show fetched. Use steps [].
+- subtitles: the user asks for subtitles or captions. Use steps [].
+- update: the user asks to check or install an app update. Use steps [].
 - unclear: you cannot tell what the user wants or which title. Give ask_user with two to four options and steps [].
 
 Tools you may plan, by intent:
 ${tools}
 
 Rules:
-- "title" is the title exactly as the user typed it. Leave it out when there is none.
+- "title" is only the name of the show or movie, exactly as the user typed it. Put a season in "season", never in the title. Leave title out when the question names none, even for a health question.
 - Never add a year to a title unless the user typed it.
 - A short reply that is only a title answers the earlier question in the chat.
-- Plan one to three steps. Never invent a tool.`;
+- "steps" lists tool names only, one to three of them, from the intent's list. Never invent a tool.
+
+Examples:
+"The Matrix downloaded as the wrong movie" -> {"intent":"replace","title":"The Matrix","steps":[]}
+"why is Andor season 2 missing" -> {"intent":"missing","title":"Andor","season":2,"steps":["ask_doctor"]}
+"is the storage pool healthy" -> {"intent":"health","steps":["check_storage_pools"]}
+"are the trackers working" -> {"intent":"health","steps":["check_indexers"]}
+"fetch Arrival for me" -> {"intent":"download","title":"Arrival","steps":[]}`;
 
 function planSystem(available: ReadonlySet<string>): string {
   const intents = Object.entries(READ_INTENTS).map(([k, v]) => `- ${k}: ${v.hint}`).join('\n');
