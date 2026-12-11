@@ -42,7 +42,7 @@ export interface ReviewRequest {
 export function parseQuota(tail: string): { blockedBy?: string; limits: string[] } {
   const lines = tail.split('\n').map((l) => l.trim());
   const blocked = lines.find((l) => l.startsWith('BLOCKED BY:'));
-  const limits = lines.filter((l) => /% used, limit \d+%, resets /.test(l) || /^(5-hour|weekly): not in the answer/.test(l));
+  const limits = lines.filter((l) => /% used, limit [\d.]+%, resets /.test(l) || /^(5-hour|weekly): not in the answer/.test(l));
   return { blockedBy: blocked?.slice('BLOCKED BY:'.length).trim(), limits };
 }
 
@@ -128,8 +128,8 @@ export class CodexReviewRequests {
         const q = quota ? parseQuota(r.tail) : undefined;
         finish(quota ? 'rate_limited' : 'failed', quota ? `Codex refused the run${q?.blockedBy ? `: blocked by ${q.blockedBy}` : ' (the gate output names no window)'}. ${r.tail}` : `codex-review exited ${r.exitCode ?? 'killed'}. ${r.tail}`);
         if (q) {
-          request.blockedBy = q.blockedBy;
-          request.limits = q.limits;
+          if (q.blockedBy) request.blockedBy = q.blockedBy;
+          if (q.limits.length > 0) request.limits = q.limits;
         }
         this.deps.log.warn(`codex second opinion: ${repo}#${pr} at ${sha.slice(0, 7)} ${request.state}`);
         return;
