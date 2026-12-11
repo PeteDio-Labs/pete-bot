@@ -84,8 +84,18 @@ describe('plan prompt and parsing (replay findings, 2026-12-11)', () => {
     const sys = JSON.stringify(m.bodies[0]?.system);
     expect(sys).toContain('wrong film');
     expect(sys).toContain('never in the title');
-    expect(sys).toContain('even for \\"is the disk full\\"');
+    expect(sys).toContain('even for a health question');
     for (const intent of ['replace', 'missing', 'health', 'download']) expect(sys).toContain(`\\"intent\\":\\"${intent}\\"`);
+  });
+});
+
+describe('plan prompt examples', () => {
+  it('never use a replay case as an example, so a green replay is not memorised', async () => {
+    const { CASES } = await import('./replay/cases.js');
+    const m = scripted([plan({ intent: 'status', steps: [] })]);
+    await planOnly('x', ['trace_request'], m.call, 'qwen', new AbortController().signal);
+    const sys = (m.bodies[0]?.system as Array<{ text: string }>)[0]!.text.toLowerCase();
+    for (const c of CASES) expect(sys).not.toContain(`"${c.question.toLowerCase()}"`);
   });
 });
 
