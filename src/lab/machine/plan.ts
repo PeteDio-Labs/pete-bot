@@ -18,14 +18,19 @@ const AskUser = z.object({
   question: z.string().min(3).max(200),
   options: z.array(z.object({ label: z.string().min(1).max(40), reply: z.string().min(3).max(200) })).min(2).max(4),
 });
-export const PlanSchema = z.object({
+// A small model writes "title": "" or null for a field it has nothing for. That is the same as leaving it out.
+const dropEmpty = (v: unknown): unknown => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && !(typeof x === 'string' && x.trim() === '')));
+};
+export const PlanSchema = z.preprocess(dropEmpty, z.object({
   intent: z.enum(ALL_INTENTS),
   title: z.string().min(1).max(200).optional(),
   year: z.number().int().min(1888).max(2200).optional(),
   season: z.number().int().min(0).max(100).optional(),
   steps: z.array(Step).max(6).default([]),
   ask_user: AskUser.optional(),
-});
+}));
 export type Plan = z.infer<typeof PlanSchema>;
 
 /** The first JSON object in the text, in a fence or in prose. Null when there is none or it is not a plan. */
