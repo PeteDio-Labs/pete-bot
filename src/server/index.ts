@@ -26,6 +26,7 @@ import { logger, requestIdMiddleware } from '../utils/index.js';
 import { createAlertHandler } from './routes/alert.js';
 import { triagerFromEnv } from './triage.js';
 import { createNotifyHandler } from './routes/notify.js';
+import { createPostHandler, discordPoster } from './routes/post.js';
 import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
 import { size as openIncidents, heldCount } from './alertStore.js';
@@ -83,6 +84,9 @@ export function createApp(client: Client): Express {
 
   // ── Free-text notify, same bearer as /v1/alert (PET-579) ─────────
   app.post('/v1/notify', createNotifyHandler(client, reportsDmOn() ? undefined : keepNotifyReport));
+
+  // ── The hub: severity in, ID and record out, a DM only for a page ─
+  app.post('/v1/post', createPostHandler(discordPoster(client, config.discord.ownerUserId)));
 
   // ── Second-opinion Codex review for a thread, via lab-agent ──────
   app.post('/v1/codex-review', codexReviewHandler());

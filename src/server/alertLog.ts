@@ -35,10 +35,13 @@ export interface AlertEvent {
   ts: string;
   id: string;
   /** `notify`, `report` and `desk` are the free-text DMs: /v1/notify, the scheduled reports and the merge desk. */
-  kind: 'down' | 'up' | 'info' | 'notify' | 'report' | 'desk';
+  kind: 'down' | 'up' | 'info' | 'notify' | 'report' | 'desk' | 'hub';
   monitors: string[];
   detail: string;
   requestId?: string;
+  /** Hub events only: what the sender asked for, and what the hub did. */
+  severity?: string;
+  outcome?: string;
 }
 
 export { redact };
@@ -69,7 +72,7 @@ export function standaloneAlertId(monitor: string): string {
 }
 
 /** Append one event under an ID that alertShortId made. Never throws, and never blocks the alert. */
-export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string): void {
+export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: string[], detail: string, extra: { severity?: string; outcome?: string } = {}): void {
   try {
     const names = monitors.slice(0, 40);
     const rid = currentRequestId();
@@ -80,10 +83,11 @@ export function recordAlert(kind: AlertEvent['kind'], id: string, monitors: stri
       monitors: names,
       detail: redact(String(detail ?? '')).slice(0, 900),
       ...(rid ? { requestId: rid } : {}),
+      ...extra,
     };
     // The journal line ships to Loki and carries request_id too, so the ID is searchable there.
     // The probe detail stays out of it.
-    logger.info(`[alert] id=${id} kind=${kind} monitors=${names.join(',')}`);
+    logger.info(`[alert] id=${id} kind=${kind} monitors=${names.join(',')}${extra.outcome ? ` outcome=${extra.outcome}` : ''}`);
     const path = alertLogPath();
     if (!path) return;
     const dir = dirname(path);

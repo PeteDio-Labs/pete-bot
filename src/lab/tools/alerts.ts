@@ -82,6 +82,48 @@ export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
   };
 }
 
+/**
+ * list_posts: what the Discord hub recently did, newest first, including what it did NOT post.
+ * It answers "why did nothing ping me" and "what has been sent today". Read-only, from the same log.
+ */
+export function listPostsTool(logPath: string): LabTool {
+  const input = z.object({
+    kind: z.enum(['down', 'up', 'info', 'notify', 'report', 'desk', 'hub']).optional().describe('Only this kind of event'),
+    outcome: z.enum(['posted', 'repeat', 'recorded', 'failed']).optional().describe('Only hub events with this outcome: posted reached Discord, recorded and repeat did not'),
+    limit: z.number().int().min(1).max(50).optional().describe('How many events, default 20'),
+  });
+  return {
+    name: 'list_posts',
+    description:
+      'List recent Discord events from the central log, newest first: Kuma alerts, notify, reports, the desk and hub posts. ' +
+      'Hub events also show severity and outcome, so a message that was recorded and not posted is visible. Look one up with get_alert and its AL- ID.',
+    input,
+    async run({ kind, outcome, limit }: z.infer<typeof input>) {
+      let tail: { lines: string[]; bytes: number; whole: boolean };
+      try {
+        tail = await readTail(logPath);
+      } catch (err) {
+        throw new LabToolError(`the alert log ${logPath} cannot be read: ${(err as Error).message}`);
+      }
+      const events: { kind?: string; outcome?: string }[] = [];
+      let unreadable = 0;
+      for (const line of tail.lines) {
+        try {
+          events.push(JSON.parse(line) as { kind?: string; outcome?: string });
+        } catch {
+          unreadable++;
+        }
+      }
+      const matched = events.filter((e) => (!kind || e.kind === kind) && (!outcome || e.outcome === outcome));
+      const shown = matched.slice(-(limit ?? 20)).reverse();
+      return {
+        source: `alert log: ${tail.lines.length} lines (${tail.whole ? 'all ' : 'last '}${tail.bytes} bytes, ${unreadable} unreadable); ${matched.length} matched, ${shown.length} shown`,
+        data: { events: shown },
+      };
+    },
+  };
+}
+
 /** The last ALERT_LOG_TAIL_BYTES of a file as whole lines. Throws when the file cannot be read. */
 async function readTail(path: string): Promise<{ lines: string[]; bytes: number; whole: boolean }> {
   const fh = await open(path, 'r');
