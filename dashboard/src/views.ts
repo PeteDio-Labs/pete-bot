@@ -187,6 +187,8 @@ const shortDate = (iso: string): string => new Date(`${iso.slice(0, 10)}T00:00:0
 function cycleVisual(d: DashboardData, now: number): string {
   const det = d.plane?.detail;
   if (!det || !(det.total > 0) || det.done > det.total) return '';
+  // The next-up queue has no dates, so there is no day bar to draw.
+  if (det.queue) return '';
   const from = Date.parse(`${det.start.slice(0, 10)}T00:00:00Z`);
   const to = Date.parse(`${det.end.slice(0, 10)}T00:00:00Z`);
   if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return '';
@@ -571,7 +573,7 @@ function workCore(d: DashboardData, now: number): string[] {
   const gap = 'Pending lab-write taps and pull requests that wait for your word are not in the feed yet.';
   if (!pl) return [verdict({ state: 'unknown', title: 'The Plane board was not read', body: 'So it is unknown what waits on you.' }), readout(`The Plane board was not read. ${gap}`)];
   const lost = pl.lost && pl.lost > 0 ? ` ${plural(pl.lost, 'item', 'items')} in the cycle could not be found on the board, so these counts are incomplete.` : '';
-  const cyc = pl.cycle ? ` Current cycle: ${pl.cycle}.` : '';
+  const cyc = pl.cycle ? (pl.detail?.queue ? ` Queue: ${pl.cycle}.` : ` Current cycle: ${pl.cycle}.`) : '';
   const det = pl.detail;
   const mine = det ? det.items.filter((i) => i.needsPedro) : [];
   const answer = !planeFresh(d, now)
@@ -589,11 +591,11 @@ function workCore(d: DashboardData, now: number): string[] {
   if (!det) return [answer, section('01', 'On record', list([disclosure({ id: 'work-counts', lead: 'OPEN', title: 'Open counts', sub: 'Open, in progress, in review and waiting on you.', note: `${pl.open} open`, native: true, panel: figures })], { label: 'Board counts' })), read(' The feed carried no cycle detail, so there is no item list.')];
   const end = Date.parse(`${det.end}T23:59:59Z`);
   const left = Number.isFinite(end) ? Math.ceil((end - now) / 86_400_000) : null;
-  const when = left === null ? 'The cycle has no readable end date.' : left > 0 ? `${plural(left, 'day')} left, to ${det.end}.` : left === 0 ? `The cycle ends today, ${det.end}.` : `The cycle ended on ${det.end}.`;
+  const when = det.queue ? 'The queue is every open item that carries the next-up label.' : left === null ? 'The cycle has no readable end date.' : left > 0 ? `${plural(left, 'day')} left, to ${det.end}.` : left === 0 ? `The cycle ends today, ${det.end}.` : `The cycle ended on ${det.end}.`;
   const progress = card(
     meters(
       [
-        meter({ label: 'Cycle done', value: det.done, max: Math.max(1, det.total), tone: 'green', size: 'lg', valueText: `${det.done} of ${det.total}`, id: 'pl-done' }),
+        meter({ label: det.queue ? 'Queue done' : 'Cycle done', value: det.done, max: Math.max(1, det.total), tone: 'green', size: 'lg', valueText: `${det.done} of ${det.total}`, id: 'pl-done' }),
         ...det.routes.filter((r) => r.total > 0).map((r) => meter({ label: r.name, value: r.done, max: r.total, tone: r.name === 'Pedro' ? 'red' : r.name === 'Claude' ? 'violet' : 'mist', valueText: `${r.done} of ${r.total}`, sub: r.name === 'Pedro' ? 'items that need you' : r.name === 'Claude' ? 'items a cloud thread does' : 'items with neither label', id: `pl-${r.name.toLowerCase()}` })),
       ],
       { label: 'Cycle progress, done of total' },
@@ -603,7 +605,7 @@ function workCore(d: DashboardData, now: number): string[] {
   const others = det.items.filter((i) => !i.needsPedro);
   const shown = det.items.length < pl.open ? ` The lists show ${det.items.length} of ${pl.open} open items.` : '';
   const record = [
-    disclosure({ id: 'work-cycle', lead: 'CYCLE', title: pl.cycle || 'Cycle', sub: 'Items done against the cycle total, and who owns the rest.', note: `${det.done} of ${det.total} done`, native: true, panel: progress + figures }),
+    disclosure({ id: 'work-cycle', lead: det.queue ? 'QUEUE' : 'CYCLE', title: pl.cycle || 'Cycle', sub: det.queue ? 'Next-up items done against the queue total, and who owns the rest.' : 'Items done against the cycle total, and who owns the rest.', note: `${det.done} of ${det.total} done`, native: true, panel: progress + figures }),
     ...(others.length ? [disclosure({ id: 'work-open', lead: 'OPEN', title: 'Also open, not waiting on you', sub: 'Open items with no needs-pedro label.', note: `${others.length} open`, native: true, panel: list(others.map(itemRow), { label: 'Other open items' }) })] : []),
   ];
   return [

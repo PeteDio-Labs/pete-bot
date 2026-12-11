@@ -74,6 +74,8 @@ export interface PlaneDetail {
   inProgress: number | null;
   start: string;
   end: string;
+  /** True when the items are the next-up queue, which has no dates. False for an older cycle record. */
+  queue: boolean;
   /** Who each cycle item waits on: Pedro, a cloud thread, or neither label. */
   routes: { name: 'Pedro' | 'Claude' | 'Unlabelled'; total: number; done: number }[];
   /** Open items, capped by the producer. `open` is the full count. */
@@ -240,7 +242,7 @@ function planeDetail(pl: Record<string, unknown>, problems: string[]): PlaneDeta
     if (!isObj(it) || num(it.seq) === null || !str(it.name)) return bad();
     items.push({ seq: num(it.seq)!, name: str(it.name, 120), state: str(it.state, 40) || 'unknown state', needsPedro: Array.isArray(it.labels) && it.labels.includes('needs-pedro') });
   }
-  return { total, done, inProgress: num(pl.inProgress), start: str(pl.start, 10), end: str(pl.end, 10), routes, items };
+  return { total, done, inProgress: num(pl.inProgress), start: str(pl.start, 10), end: str(pl.end, 10), queue: pl.queue === true, routes, items };
 }
 
 /**
