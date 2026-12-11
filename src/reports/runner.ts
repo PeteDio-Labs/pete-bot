@@ -50,7 +50,7 @@ export interface LastRun {
   incomplete: boolean;
   detail: string;
   /** Where the text went: the dashboard hub, the DMs, or both (an incomplete report). Absent on a failed send. */
-  where?: 'dashboard' | 'dm' | 'both';
+  where?: 'dashboard' | 'dm' | 'both' | 'none';
 }
 
 export interface ReportsStatus {
@@ -189,6 +189,16 @@ export class ReportRunner {
     let detail = 'sent';
     try {
       const built = await this.build(name, at);
+      if (built === null) {
+        // Quiet by design: nothing needs Pedro, so nothing is sent or kept, and the day is spent.
+        this.lastRuns[name] = { date: localTime(at).date, at: at.toISOString(), ok: true, incomplete: false, detail: 'quiet: nothing needs you', where: 'none' };
+        if (opts.markRun) {
+          this.dates[name] = localTime(at).date;
+          this.save();
+        }
+        this.d.log.info(`[Reports] ${name} quiet, nothing needs Pedro`);
+        return false;
+      }
       text = built;
       incomplete = built.includes('INCOMPLETE');
       if (incomplete) detail = `sent, incomplete: ${incompleteReason(built)}`;
@@ -293,7 +303,7 @@ export class ReportRunner {
     return out;
   }
 
-  async build(name: ReportName, at: Date): Promise<string> {
+  async build(name: ReportName, at: Date): Promise<string | null> {
     const s = this.d.settings;
     if (name === 'cve') {
       const run = await runCveCheck(readSnapshot(s.cveSnapshotPath), at, this.d.feedFetch ?? fetch);
