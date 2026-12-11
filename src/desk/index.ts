@@ -2,7 +2,8 @@
  * Starts the merge desk when DESK_MODE asks for it (PET-645), and holds the one instance
  * the Discord button handler and /health read.
  */
-import { ollamaReviewer } from './qwen.js';
+import { gatewayFromEnv } from '../clients/llmGateway.js';
+import { gatewayReviewer, ollamaReviewer, type QwenReviewer, type QwenSettings } from './qwen.js';
 import type { Client } from 'discord.js';
 import { loadDeskSettings, type DeskState, type DeskEnv } from './config.js';
 import { CodexQueue } from './codex.js';
@@ -80,7 +81,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
     settings: s,
     github,
     codex,
-    qwen: s.fallback ? ollamaReviewer(s.fallback.qwen) : undefined,
+    qwen: s.fallback ? qwenReviewer(s.fallback.qwen, env) : undefined,
     store,
     grades,
     notifier: (env.DESK_DM ?? '').trim() === 'on' ? discordNotifier(client, ownerUserId) : logNotifier(),
@@ -104,4 +105,11 @@ export function deskHealth(): { state: string; reason?: string } & Partial<DeskS
   if (deskState.state === 'misconfigured') return { state: 'misconfigured', reason: deskState.reason };
   if (!desk) return { state: deskState.state === 'ready' ? 'starting' : 'off' };
   return { state: 'running', ...desk.status() };
+}
+
+/** Through llm-gateway when LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN are both set, and Ollama direct otherwise. */
+export function qwenReviewer(q: QwenSettings, env: { LLM_GATEWAY_URL?: string; LLM_GATEWAY_TOKEN?: string }): QwenReviewer {
+  const direct = ollamaReviewer(q);
+  const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
+  return gateway ? gatewayReviewer(gateway, q, direct) : direct;
 }

@@ -18,6 +18,9 @@ export interface WeeklyEnv {
   /** `<32 hex>.access=<name>,...`: service tokens that may read the dashboard feed, and only read it. */
   WEEKLY_ACCESS_AGENTS?: string;
   WEEKLY_OLLAMA_URL?: string;
+  /** The model gateway (PET-964). Both set sends the weekly summary through it. */
+  LLM_GATEWAY_URL?: string;
+  LLM_GATEWAY_TOKEN?: string;
 }
 
 export interface WeeklySettings {

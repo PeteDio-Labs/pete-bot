@@ -368,6 +368,32 @@ jobs:
           secrets: |
             kv/data/services/llm-gateway ask_token | LLM_GATEWAY_TOKEN
 
+      # The same bearer from the key manager (PET-986): kv/callers/internal/llm-gateway-shared, field token, which
+      # keys.yml mints and rotates. It wins over ask_token when it arrives. continue-on-error because a path that is not
+      # minted, or a pete-bot-cd policy without the grant, must not fail the deploy: ask_token above is the fallback, and
+      # "Say which Vault path the llm-gateway bearer came from" prints which one the play got.
+      - name: Vault — the llm-gateway bearer from the key manager, absent is allowed
+        continue-on-error: true
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github # non-default mount — must be explicit or Vault 403s
+          role: pete-bot-cd
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: false
+          ignoreNotFound: true
+          secrets: |
+            kv/data/callers/internal/llm-gateway-shared token | LLM_GATEWAY_SHARED_TOKEN
+
+      # One line, no value: a reader of the run log can tell the key manager's bearer from the fallback, and from none.
+      - name: Say which Vault path the llm-gateway bearer came from
+        run: |
+          if [ -n "${LLM_GATEWAY_SHARED_TOKEN:-}" ]; then echo "llm-gateway bearer: kv/callers/internal/llm-gateway-shared (key manager)"
+          elif [ -n "${LLM_GATEWAY_TOKEN:-}" ]; then echo "llm-gateway bearer: kv/services/llm-gateway ask_token (fallback; the key manager path was absent or refused)"
+          else echo "llm-gateway bearer: none read from either path, so the play leaves llm-gateway as it finds it or fails if it is installed"; fi
+
       # The gateway's Vault login (llm-gateway#5), in its own step. ignoreNotFound covers a missing path and not a missing
       # field inside a path that exists, so these two fields, absent until Pedro runs seed-llm-gateway-anthropic.sh, must not
       # share a step with ask_token: a refused read here would otherwise export nothing and fail every deploy.
@@ -473,8 +499,10 @@ jobs:
               "media_doctor_token":         os.environ.get("DOCTOR_TOKEN", ""),
               "media_doctor_tracerr_token": os.environ.get("DOCTOR_TRACERR_TOKEN", ""),
               "media_doctor_binary_src":    "/src/dist/media-doctor" if os.environ.get("DOCTOR_TOKEN") else "",
-              "llm_gateway_ask_token":      os.environ.get("LLM_GATEWAY_TOKEN", ""),
-              "llm_gateway_binary_src":     "/llm/dist/petedio-llm" if os.environ.get("LLM_GATEWAY_TOKEN") else "",
+              # The key manager's bearer first (PET-986), kv/services/llm-gateway ask_token as the fallback. The gateway,
+              # lab-agent and pete-bot all render from this one value, so they always agree with each other.
+              "llm_gateway_ask_token":      os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN", ""),
+              "llm_gateway_binary_src":     "/llm/dist/petedio-llm" if (os.environ.get("LLM_GATEWAY_SHARED_TOKEN") or os.environ.get("LLM_GATEWAY_TOKEN")) else "",
               # Both empty keeps the hosted Anthropic lanes off. With both set, the play turns the flag on and the
               # gateway reads the Anthropic key from Vault itself (llm-gateway#5). The play refuses one without the other.
               "llm_gateway_vault_role_id":   os.environ.get("LLM_GATEWAY_VAULT_ROLE_ID", ""),
