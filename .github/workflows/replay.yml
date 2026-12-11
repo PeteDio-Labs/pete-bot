@@ -25,11 +25,18 @@ jobs:
     runs-on: [self-hosted, linux, x64, homelab]
     timeout-minutes: 15
     steps:
+      # A branch's package.json and lockfile would run on the LAN runner. Only main's code may.
+      - name: Refuse a ref that is not main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "replay runs on main only; this run is on ${GITHUB_REF}, so nothing was examined."
+          exit 1
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.2
 
       - name: Check Ollama answers
         env:
