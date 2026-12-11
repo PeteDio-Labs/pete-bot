@@ -9,7 +9,11 @@
 import { z } from 'zod';
 import { ALL_INTENTS, READ_INTENTS, SEASON_TOOLS, TITLE_TOOLS, isReadIntent } from './intents.js';
 
-const Step = z.object({ tool: z.string().min(1).max(60), args: z.record(z.string(), z.unknown()).default({}) });
+// A small model often writes a step as a bare tool name. Code writes the arguments anyway, so both forms are one step.
+const Step = z.preprocess(
+  (v) => (typeof v === 'string' ? { tool: v } : v),
+  z.object({ tool: z.string().min(1).max(60), args: z.record(z.string(), z.unknown()).default({}) }),
+);
 const AskUser = z.object({
   question: z.string().min(3).max(200),
   options: z.array(z.object({ label: z.string().min(1).max(40), reply: z.string().min(3).max(200) })).min(2).max(4),

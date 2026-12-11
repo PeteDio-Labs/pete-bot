@@ -73,6 +73,22 @@ describe('validatePlan', () => {
   });
 });
 
+describe('plan prompt and parsing (replay findings, 2026-12-11)', () => {
+  it('accepts a step written as a bare tool name', () => {
+    const p = parsePlan('{"intent":"health","steps":["check_indexers",{"tool":"check_vpn"}]}');
+    expect(p?.steps.map((s) => s.tool)).toEqual(['check_indexers', 'check_vpn']);
+  });
+  it('tells the model what replace means, to keep the season out of the title, and shows an example per hard case', async () => {
+    const m = scripted([plan({ intent: 'status', steps: [] })]);
+    await planOnly('x', ['trace_request'], m.call, 'qwen', new AbortController().signal);
+    const sys = JSON.stringify(m.bodies[0]?.system);
+    expect(sys).toContain('wrong film');
+    expect(sys).toContain('never in the title');
+    expect(sys).toContain('even for \\"is the disk full\\"');
+    for (const intent of ['replace', 'missing', 'health', 'download']) expect(sys).toContain(`\\"intent\\":\\"${intent}\\"`);
+  });
+});
+
 describe('validatePlan: review fixes', () => {
   const available = new Set(['ask_doctor', 'trace_request', 'list_queue', 'check_vpn', 'check_storage_pools', 'check_indexers']);
   it('keeps a year the user typed inside the title', () => {
