@@ -155,6 +155,17 @@ describe('gatewayTriager hosted fallback', () => {
     const off = routes(() => new Response(JSON.stringify({ ok: true, text: 'sorry' })));
     expect(await gatewayTriager(G, S, null, off.f, H)({ monitor: 'm', detail: 'd' })).toBeNull();
   });
+  test.each([
+    [400, '{"error":"unknown field: x"}'],
+    [401, '{"error":"unauthorized"}'],
+    [502, '<html>bad gateway</html>'],
+    [502, '{"ok":false,"record":{"result":"budget_blocked"}}'],
+  ])('a %i that is not a recorded local failure sends nothing to the hosted lane', async (status, body) => {
+    const seen: string[] = [];
+    const f = (async (u: string) => { seen.push(u); return new Response(body, { status }); }) as unknown as typeof fetch;
+    await expect(gatewayTriager(G, S, null, f, H)({ monitor: 'm', detail: 'd' })).rejects.toThrow(String(status));
+    expect(seen).toEqual(['http://127.0.0.1:3100/v1/chat']);
+  });
   test('a late local answer never reaches the hosted lane', async () => {
     let n = 0;
     const f = (async () => { n++; throw new DOMException('timed out', 'TimeoutError'); }) as unknown as typeof fetch;
