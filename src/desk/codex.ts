@@ -128,7 +128,7 @@ export class CodexQueue {
     const run = this.chain.then(async (): Promise<QueueResult> => {
       try {
         const { exitCode, output } = await this.spawn(argv, this.opts.timeoutMs);
-        const tail = output.trim().split('\n').slice(-6).join('\n').slice(-600);
+        const tail = output.trim().split('\n').slice(-12).join('\n').slice(-1200);
         return { ok: exitCode === 0, exitCode, tail };
       } catch (err) {
         return { ok: false, exitCode: null, tail: err instanceof Error ? err.message : String(err) };

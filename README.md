@@ -217,7 +217,7 @@ gate's one-review-at-a-time lock and repo-name check apply. A request is limited
 and to a head with no Codex review yet. A repeat for the same head answers `already-queued`.
 
 The queue call answers at once and the review takes minutes. A quota refusal (`rate_limit_reached` or
-`codex-quota` in the gate's output) reads `rate_limited` in the status. A zero exit with no Codex review of the
+`codex-quota` in the gate's output) reads `rate_limited` in the status, with `blockedBy` (the window that refused, such as `5-hour` or `weekly`) and `limits` (each window's used percent and reset time in ET) read from `codex-quota`'s output. A zero exit with no Codex review of the
 head reads `failed`. Requests live in memory, so a restart forgets them and `status` then reads GitHub alone.
 `/v1/codex-review` takes its own `CODEX_REVIEW_BEARER_TOKEN`, which no other route accepts. lab-agent reads the
 same value as `LAB_CODEX_REVIEW_TOKEN` and offers the tools only when it is set.
