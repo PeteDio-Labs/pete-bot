@@ -12,18 +12,15 @@ import {
   ciStatus,
   clip,
   codexState,
-  codexText,
   gapBlock,
   isOpenItem,
   itemLink,
   openPrs,
   prLink,
   short,
-  summarizeReads,
   type Snapshot,
 } from './snapshot.js';
 import { localTime } from './schedule.js';
-import { weeklyMergedBlock } from './merged.js';
 import type { OpenPr } from './collect.js';
 import type { PlaneCycle, PlaneItem } from './plane.js';
 
@@ -120,45 +117,36 @@ export function rolloverBlock(s: Snapshot): string[] {
   return out;
 }
 
-export function buildMorning(s: Snapshot, comments: CommentMap): string {
-  const { line, gaps } = summarizeReads(s);
+/**
+ * The Morning queue posts only when something needs Pedro (Pedro, 2026-12-11: "I should only be
+ * reached out on discord if something needs me"). It returns `null` when nothing does, and the
+ * runner then posts nothing. What needs him: a PR Codex escalated, an item labelled `needs-pedro`,
+ * and a read failure that hides one of those (Plane, every repo, or a PR's own Codex or CI read).
+ * Conflicts, red CI, ready PRs and waiting PRs belong to the merge desk and the PR's thread, and
+ * the cycle and merged-count blocks live on the dashboard.
+ */
+export function buildMorning(s: Snapshot, comments: CommentMap): string | null {
   const day = localTime(s.at).date;
   const prs = openPrs(s);
-  const rows = prs.map((p) => ({ p, a: actionFor(p) }));
-  const count = (a: Action): number => rows.filter((r) => r.a.action === a).length;
+  const escalated = prs.filter((p) => actionFor(p).action === 'escalated');
 
-  const lines: string[] = [];
-  lines.push(`${gaps.length ? '⚠ INCOMPLETE ' : ''}**Morning queue, ${day}**`);
-  lines.push(line);
-  lines.push(
-    `PRs: ${prs.length} open · ${count('ready')} ready · ${count('escalated')} Codex escalated to you · ${count('conflict')} conflict · ${count('ci-red')} CI red · ${count('fix-codex')} Codex findings to fix.`,
-  );
-  lines.push('');
-  lines.push('**Open PRs**');
-  if (prs.length === 0) lines.push(s.repos.some((r) => r.ok) ? '- none open in the repos read' : '- no repo was read');
-  const order: Action[] = ['escalated', 'ready', 'conflict', 'ci-red', 'fix-codex', 'waiting-ci', 'waiting-codex', 'unknown', 'draft'];
-  const sorted = [...rows].sort((a, b) => order.indexOf(a.a.action) - order.indexOf(b.a.action));
-  lines.push(
-    ...capped(
-      sorted.map(({ p, a }) => {
-        const pet = p.petKeys.length ? ` PET-${p.petKeys.join(', PET-')}` : '';
-        return `- ${prLink(p.repo, p.number, p.url)}${pet} \`${short(p.headSha)}\` · CI ${ciStatus(p.checks)} · ${codexText(codexState(p.codex, p.headSha))} · **${a.text}**`;
-      }),
-      30,
-    ),
-  );
+  const needs = s.plane.ok ? s.plane.items.filter((i) => isOpenItem(i) && i.labels.includes('needs-pedro')).sort((a, b) => a.seq - b.seq) : [];
 
-  if (s.plane.ok) {
-    const open = s.plane.items.filter(isOpenItem);
-    const prKeys = new Set(prs.flatMap((p) => p.petKeys));
-    const review = open.filter((i) => i.stateName.toLowerCase() === 'in review').sort((a, b) => a.seq - b.seq);
-    lines.push('', `**Plane: In Review (${review.length})**`);
-    if (review.length === 0) lines.push('- none');
-    lines.push(...capped(review.map((i) => `- ${itemLink(i)}${prKeys.has(i.seq) ? '' : ' · no open PR in the repos read'}`), 20));
+  // A gap counts only when it can hide something that needs him.
+  const hides: string[] = [];
+  if (!s.plane.ok) hides.push(`Plane not read: ${s.plane.error}, so \`needs-pedro\` items are unknown`);
+  if (!s.repos.some((r) => r.ok)) hides.push('no repo was read, so escalated PRs are unknown');
+  for (const p of prs) if (p.codex === null) hides.push(`${prLink(p.repo, p.number, p.url)} Codex review not read`);
 
-    const needs = open.filter((i) => i.labels.includes('needs-pedro')).sort((a, b) => a.seq - b.seq);
+  if (escalated.length === 0 && needs.length === 0 && hides.length === 0) return null;
+
+  const lines: string[] = [`${hides.length ? '⚠ INCOMPLETE ' : ''}**Needs you, ${day}**`];
+  if (escalated.length) {
+    lines.push('', `**Codex escalated to you (${escalated.length})**`);
+    lines.push(...capped(escalated.map((p) => `- ${prLink(p.repo, p.number, p.url)}${p.petKeys.length ? ` PET-${p.petKeys.join(', PET-')}` : ''} \`${short(p.headSha)}\``), 20));
+  }
+  if (needs.length) {
     lines.push('', `**Plane: labelled needs-pedro (${needs.length})**, newest comment shown, not interpreted`);
-    if (needs.length === 0) lines.push('- none');
     for (const i of needs.slice(0, COMMENT_ITEM_CAP)) {
       const c = comments.get(i.seq);
       const tail = c === undefined ? 'comment not read' : c === 'error' ? 'comment read failed' : c === null ? 'no comments' : `${c.at.slice(0, 10)}: ${clip(c.text, 160)}`;
@@ -166,12 +154,7 @@ export function buildMorning(s: Snapshot, comments: CommentMap): string {
     }
     if (needs.length > COMMENT_ITEM_CAP) lines.push(`- and ${needs.length - COMMENT_ITEM_CAP} more, comments not read`);
   }
-
-  lines.push(...weeklyMergedBlock(s));
-  lines.push(...cycleBlock(s));
-  lines.push(...rolloverBlock(s));
-
-  lines.push(...gapBlock(gaps));
-  lines.push('', '_Not read: comments on items without a `needs-pedro` label. A script cannot judge whether a comment asks you something._');
+  lines.push(...gapBlock(hides));
+  lines.push('', `_Read ${prs.length} open PRs and ${s.plane.ok ? s.plane.items.length : 0} PET items. Anything not listed needs no action from you._`);
   return lines.join('\n');
 }

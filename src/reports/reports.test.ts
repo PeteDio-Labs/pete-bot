@@ -6,11 +6,11 @@ import { loadReportSettings, type ReportSettings } from './settings.js';
 import { dueReports, localTime } from './schedule.js';
 import { PlaneClient, type CycleRead } from './plane.js';
 import { collectRepo, petKeys, type GithubReads, type OpenPr, type RepoRead } from './collect.js';
-import { buildMorning, actionFor, nextMonday } from './morning.js';
+import { buildMorning, actionFor, nextMonday, cycleBlock, rolloverBlock } from './morning.js';
 import { buildAudit } from './audit.js';
 import { buildSweep, mergedOverCodex } from './sweep.js';
 import { ReportRunner, chunk } from './runner.js';
-import type { Snapshot } from './snapshot.js';
+import { gapBlock, summarizeReads, type Snapshot } from './snapshot.js';
 import type { PlaneItem, PlaneRead } from './plane.js';
 import type { ClosedPr } from './collect.js';
 
@@ -172,20 +172,32 @@ describe('actionFor', () => {
 });
 
 describe('buildMorning', () => {
-  it('opens with what it read and lists each PR', () => {
-    const out = buildMorning(snap([repoOk([pr()])], planeOk([item(670)])), new Map());
-    expect(out).toContain('Read: 1 open and 0 recently closed PRs in 1 of 1 repos');
+  it('returns null when nothing needs Pedro, however many PRs are open', () => {
+    expect(buildMorning(snap([repoOk([pr()])], planeOk([item(670)])), new Map())).toBeNull();
+  });
+  it('lists a Codex-escalated PR and nothing else about PRs', () => {
+    const head = pr().headSha;
+    const out = buildMorning(snap([repoOk([pr({ codex: [cx('escalate', head)] }), pr({ number: 461, mergeable: false })])], planeOk([item(670)])), new Map())!;
+    expect(out).toContain('Codex escalated to you (1)');
     expect(out).toContain('iac#460');
+    expect(out).not.toContain('iac#461');
     expect(out).not.toContain('INCOMPLETE');
   });
-  it('says INCOMPLETE and names a repo it could not read', () => {
-    const out = buildMorning(snap([{ repo: 'petedio-vault', ok: false, error: 'HTTP 404' }], planeOk([item(1)])), new Map());
+  it('says INCOMPLETE when Plane could not be read, since needs-pedro items are then unknown', () => {
+    const out = buildMorning(snap([repoOk([])], { ok: false, error: 'HTTP 502' } as never), new Map())!;
     expect(out).toContain('INCOMPLETE');
-    expect(out).toContain('petedio-vault not read: HTTP 404');
+    expect(out).toContain('Plane not read');
+  });
+  it('stays quiet when one repo is unread but Plane and the other repos are clean', () => {
+    expect(buildMorning(snap([repoOk([]), { repo: 'petedio-vault', ok: false, error: 'HTTP 404' }], planeOk([item(1)])), new Map())).toBeNull();
+  });
+  it('says INCOMPLETE when no repo was read', () => {
+    const out = buildMorning(snap([{ repo: 'petedio-vault', ok: false, error: 'HTTP 404' }], planeOk([item(1)])), new Map())!;
+    expect(out).toContain('INCOMPLETE');
     expect(out).toContain('no repo was read');
   });
   it('shows the newest comment on a needs-pedro item without interpreting it', () => {
-    const out = buildMorning(snap([repoOk([])], planeOk([item(5, { labels: ['needs-pedro'] })])), new Map([[5, { at: '2026-10-19T01:00:00Z', text: 'Decide X' }]]));
+    const out = buildMorning(snap([repoOk([])], planeOk([item(5, { labels: ['needs-pedro'] })])), new Map([[5, { at: '2026-10-19T01:00:00Z', text: 'Decide X' }]]))!;
     expect(out).toContain('2026-10-19: Decide X');
   });
 });
@@ -205,10 +217,12 @@ describe('cycle view', () => {
     previous: cyc('Week of 2026-10-19', '2026-10-19', '2026-10-25', ['i5', 'i2']),
     next: null,
   };
+  // The cycle and rollover blocks left the Discord report (it posts only what needs Pedro); the dashboard still builds them.
+  const cycleText = (s: Snapshot): string => { const { line, gaps } = summarizeReads(s); return [line, ...cycleBlock(s), ...rolloverBlock(s), ...gapBlock(gaps)].join('\n'); };
   const withCycles = (c: CycleRead | undefined, at = AT): Snapshot => ({ ...snap([repoOk([])], planeOk(items)), at, cycles: c });
 
   it('splits the cycle into Pedro, AI and unlabelled items and names the ones it cannot find', () => {
-    const out = buildMorning(withCycles(cycles), new Map());
+    const out = cycleText(withCycles(cycles));
     expect(out).toContain('**Cycle: Week of 2026-10-26**');
     expect(out).toContain('Pedro (lan, mac, needs-pedro): 2 · 1 done · 1 open');
     expect(out).toContain('AI (cloud): 1 · 0 done · 1 open');
@@ -216,7 +230,7 @@ describe('cycle view', () => {
     expect(out).toContain('1 cycle items are not on the board read');
   });
   it('lists the rollover on Monday, with what is left open and a missing next cycle', () => {
-    const out = buildMorning(withCycles(cycles), new Map());
+    const out = cycleText(withCycles(cycles));
     expect(out).toContain('Cycle rollover (Monday)');
     expect(out).toContain('2 items, 1 still open');
     expect(out).toContain('PET-5');
@@ -225,16 +239,15 @@ describe('cycle view', () => {
   });
   it('shows no rollover on a Friday and says so when no cycle covers today', () => {
     const fri = new Date('2026-10-30T11:52:00Z');
-    expect(buildMorning(withCycles(cycles, fri), new Map())).not.toContain('rollover');
-    expect(buildMorning(withCycles({ ...cycles, current: null } as CycleRead), new Map())).toContain('no cycle covers 2026-10-26');
+    expect(cycleText(withCycles(cycles, fri))).not.toContain('rollover');
+    expect(cycleText(withCycles({ ...cycles, current: null } as CycleRead))).toContain('no cycle covers 2026-10-26');
   });
-  it('marks the report INCOMPLETE when cycles could not be read', () => {
-    const out = buildMorning(withCycles({ ok: false, error: 'HTTP 404' }), new Map());
-    expect(out).toContain('INCOMPLETE');
+  it('reports a gap when cycles could not be read', () => {
+    const out = cycleText(withCycles({ ok: false, error: 'HTTP 404' }));
     expect(out).toContain('Cycles not read: HTTP 404');
   });
   it('says what the cycle read examined and does not drop a cycle row with only a join id', async () => {
-    const out = buildMorning(withCycles({ ...cycles, previous: cyc('Week of 2026-10-19', '2026-10-19', '2026-10-25', ['i5', 'i2', 'gone2']) } as CycleRead), new Map());
+    const out = cycleText(withCycles({ ...cycles, previous: cyc('Week of 2026-10-19', '2026-10-19', '2026-10-25', ['i5', 'i2', 'gone2']) } as CycleRead));
     expect(out).toContain('2 dated cycles (current 5 items, previous 3 items)');
     expect(out).toContain('items of that cycle are not on the board read');
     const fetchImpl = (async (url: string | URL | Request) => String(url).includes('/cycle-issues/')
@@ -243,7 +256,7 @@ describe('cycle view', () => {
     expect((await new PlaneClient(plane, fetchImpl).cycles('2026-10-26')).ok).toBe(false);
   });
   it('does not claim the next cycle is missing when one starts on another day, and leaves no dangling dot', () => {
-    const out = buildMorning(withCycles({ ...cycles, next: cyc('Week of 2026-11-03', '2026-11-03', '2026-11-09'), upcoming: [cyc('Week of 2026-11-03', '2026-11-03', '2026-11-09')] } as CycleRead), new Map());
+    const out = cycleText(withCycles({ ...cycles, next: cyc('Week of 2026-11-03', '2026-11-03', '2026-11-09'), upcoming: [cyc('Week of 2026-11-03', '2026-11-03', '2026-11-09')] } as CycleRead));
     expect(out).toContain("Could not match next week's cycle");
     expect(out).not.toContain('does not exist');
     expect(out).not.toMatch(/ · \n/);
@@ -252,7 +265,7 @@ describe('cycle view', () => {
     const later = cyc('Week of 2026-11-09', '2026-11-09', '2026-11-15');
     const want = cyc('Week of 2026-11-02', '2026-11-02', '2026-11-08');
     const snapBug: Snapshot = { ...withCycles({ ...cycles, next: want, upcoming: [later, want] } as CycleRead), plane: planeOk([...items, item(6, { labels: ['bug'], stateName: 'Todo', stateGroup: 'unstarted' })]) };
-    const out = buildMorning({ ...snapBug, cycles: { ...cycles, current: { ...cycles.current!, itemIds: ['i1', 'i6'] }, next: want, upcoming: [later, want] } as CycleRead }, new Map());
+    const out = cycleText({ ...snapBug, cycles: { ...cycles, current: { ...cycles.current!, itemIds: ['i1', 'i6'] }, next: want, upcoming: [later, want] } as CycleRead });
     expect(out).toContain("Next week's cycle exists: Week of 2026-11-02");
     expect(out).toMatch(/Item 6 · Todo\n/);
   });
@@ -384,7 +397,7 @@ describe('ReportRunner', () => {
     await r.tick();
     expect(sent.length).toBeGreaterThan(0);
   });
-  it('keeps a finished report for the dashboard and sends no DM when the DMs are off', async () => {
+  it('sends no DM and keeps nothing when the morning queue is quiet and the DMs are off', async () => {
     const sent: string[] = [];
     const kept: { name: string; text: string }[] = [];
     // A Plane that reads cleanly, so no report is INCOMPLETE and none has a reason to DM.
@@ -397,10 +410,11 @@ describe('ReportRunner', () => {
     const r = new ReportRunner({ settings: settings(dir()), github: fakeGh(), plane, sender: { send: async (t) => void sent.push(t) }, log, now: () => AT, dm: false, keep: (rec) => (kept.push(rec), true) });
     await r.tick();
     expect(sent.filter((t) => !t.includes('INCOMPLETE'))).toEqual([]);
-    expect(kept.length).toBeGreaterThan(0);
-    expect(kept[0]!.text.length).toBeGreaterThan(0);
-    expect(r.status().last.morning?.detail).toContain('kept for the dashboard');
-    expect(r.status().last.morning?.where).toBe('dashboard');
+    // Nothing needs Pedro, so the morning queue is quiet: not sent, not kept, and the day is spent.
+    expect(kept.some((k) => k.name === 'morning')).toBe(false);
+    expect(r.status().last.morning?.detail).toContain('quiet');
+    expect(r.status().last.morning?.where).toBe('none');
+    expect(sent.some((t) => t.includes('Morning queue') || t.includes('Needs you'))).toBe(false);
   });
   it('sends the DM when a report cannot be kept, so quiet never loses one', async () => {
     const sent: string[] = [];
