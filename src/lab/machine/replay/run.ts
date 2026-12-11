@@ -15,7 +15,7 @@ const gateway = gatewayFromEnv(process.env.LLM_GATEWAY_URL, process.env.LLM_GATE
 const tools = [...new Set(Object.values(READ_INTENTS).flatMap((i) => i.tools))];
 const results = await runReplay(CASES, tools, ollamaCaller(url, 8192, fetch, gateway), model);
 const e = evaluate(results, THRESHOLDS);
-for (const r of results) console.log(`${r.plan?.intent === r.case.intent ? 'ok  ' : 'MISS'} ${String(r.ms).padStart(5)} ms  ${r.case.question}  -> ${r.plan ? `${r.plan.intent} ${r.plan.title ?? ''}` : 'unparsed'}`);
+for (const r of results) console.log(`${r.plan?.intent === r.case.intent ? 'ok  ' : 'MISS'} ${String(r.ms).padStart(5)} ms  ${r.case.question}  -> ${r.plan ? `${r.plan.intent} ${r.plan.title ?? ''}` : `unparsed (${r.why ?? 'no reason'})`}`);
 console.log(`examined ${e.examined} cases on ${model} via ${gateway ? 'the gateway' : 'Ollama direct'}`);
 console.log(JSON.stringify(e.metrics));
 for (const f of e.failures) console.log(`FAIL: ${f}`);

@@ -18,7 +18,7 @@ import type { Proposal } from '../tools/propose.js';
 import { currentRequestId } from '../../utils/requestId.js';
 import { classifyError, type StepRecord } from './check.js';
 import { READ_INTENTS, isReadIntent } from './intents.js';
-import { parsePlan, validatePlan, type Plan } from './plan.js';
+import { explainPlanFailure, parsePlan, validatePlan, type Plan } from './plan.js';
 
 export const MAX_REPLANS = 2;
 /** Plan (and one parse retry), two replans, and one report. */
@@ -101,11 +101,17 @@ export async function planOnly(
   model: string,
   signal?: AbortSignal,
   history: HistoryTurn[] = [],
+  /** Called with the reason when the reply is not a plan. Never the reply's text. */
+  onFailure?: (why: string) => void,
 ): Promise<{ intent: string; tools: string[]; notes: string[]; title?: string; rawTitle?: string } | null> {
   const available = new Set(toolNames);
   const res = await callModel({ model, max_tokens: MAX_TOKENS, format: 'json', system: [{ type: 'text', text: planSystem(available) }], messages: [...history, { role: 'user', content: question }] }, signal);
-  const plan = parsePlan(textOf(res));
-  if (!plan) return null;
+  const said = textOf(res);
+  const plan = parsePlan(said);
+  if (!plan) {
+    onFailure?.(explainPlanFailure(said));
+    return null;
+  }
   const v = validatePlan(plan, question, available);
   return { intent: v.plan.intent, tools: v.plan.steps.map((s) => s.tool), notes: v.notes, ...(v.plan.title ? { title: v.plan.title } : {}), ...(plan.title ? { rawTitle: plan.title } : {}) };
 }

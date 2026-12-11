@@ -8,6 +8,8 @@ export interface ReplayResult {
   case: ReplayCase;
   plan: { intent: string; tools: string[]; notes: string[]; title?: string; rawTitle?: string } | null;
   ms: number;
+  /** Why the plan did not parse. Present only when `plan` is null. */
+  why?: string;
 }
 
 const YEAR = /\b(1[89]\d\d|2[01]\d\d)\b/;
@@ -22,12 +24,13 @@ export async function runReplay(cases: readonly ReplayCase[], toolNames: readonl
   for (const c of cases) {
     const start = Date.now();
     let plan: ReplayResult['plan'] = null;
+    let why: string | undefined;
     try {
-      plan = await planOnly(c.question, toolNames, callModel, model, AbortSignal.timeout(60_000), c.history ?? []);
-    } catch {
-      plan = null;
+      plan = await planOnly(c.question, toolNames, callModel, model, AbortSignal.timeout(60_000), c.history ?? [], (w) => { why = w; });
+    } catch (err) {
+      why = `the model call failed: ${(err as Error).name}`;
     }
-    out.push({ case: c, plan, ms: Date.now() - start });
+    out.push({ case: c, plan, ms: Date.now() - start, ...(plan ? {} : { why: why ?? 'no plan' }) });
   }
   return out;
 }
