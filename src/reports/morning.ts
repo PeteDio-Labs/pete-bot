@@ -128,7 +128,11 @@ export function rolloverBlock(s: Snapshot): string[] {
 export function buildMorning(s: Snapshot, comments: CommentMap): string | null {
   const day = localTime(s.at).date;
   const prs = openPrs(s);
-  const escalated = prs.filter((p) => actionFor(p).action === 'escalated');
+  // Read the Codex verdict directly: a conflict, red CI or a draft must not hide an escalation.
+  const escalated = prs.filter((p) => {
+    const cx = codexState(p.codex, p.headSha);
+    return cx.kind === 'head' && cx.verdict === 'escalate';
+  });
 
   const needs = s.plane.ok ? s.plane.items.filter((i) => isOpenItem(i) && i.labels.includes('needs-pedro')).sort((a, b) => a.seq - b.seq) : [];
 
@@ -154,7 +158,9 @@ export function buildMorning(s: Snapshot, comments: CommentMap): string | null {
     }
     if (needs.length > COMMENT_ITEM_CAP) lines.push(`- and ${needs.length - COMMENT_ITEM_CAP} more, comments not read`);
   }
-  lines.push(...gapBlock(hides));
+  // An unread repo alone never posts, but when the report posts anyway it says what it could not read.
+  const unread = s.repos.filter((r) => !r.ok).map((r) => `${r.repo} not read: ${(r as { error: string }).error}`);
+  lines.push(...gapBlock([...hides, ...unread]));
   lines.push('', `_Read ${prs.length} open PRs and ${s.plane.ok ? s.plane.items.length : 0} PET items. Anything not listed needs no action from you._`);
   return lines.join('\n');
 }

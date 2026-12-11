@@ -183,6 +183,12 @@ describe('buildMorning', () => {
     expect(out).not.toContain('iac#461');
     expect(out).not.toContain('INCOMPLETE');
   });
+  it('lists a Codex-escalated PR even when it has a merge conflict, and names an unread repo beside it', () => {
+    const head = pr().headSha;
+    const out = buildMorning(snap([repoOk([pr({ codex: [cx('escalate', head)], mergeable: false })]), { repo: 'petedio-vault', ok: false, error: 'HTTP 404' }], planeOk([item(670)])), new Map())!;
+    expect(out).toContain('iac#460');
+    expect(out).toContain('petedio-vault not read: HTTP 404');
+  });
   it('says INCOMPLETE when Plane could not be read, since needs-pedro items are then unknown', () => {
     const out = buildMorning(snap([repoOk([])], { ok: false, error: 'HTTP 502' } as never), new Map())!;
     expect(out).toContain('INCOMPLETE');
