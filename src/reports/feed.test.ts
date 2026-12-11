@@ -48,6 +48,8 @@ describe('buildDashboardFeed', () => {
     const items = [{ seq: 941, name: 'Review the dashboard', state: 'Todo', labels: ['needs-pedro'] }];
     const hub = fakeHub({ cycle: [{ id: 'd', generatedAt: 'T2', open: 5, needsPedro: 2, inReview: 1, inProgress: 2, total: 9, done: 4, lost: 0, cycle: { name: 'Week of 2026-11-16', start: '2026-11-16', end: '2026-11-22' }, byRoute: { pedro: { total: 3, done: 1 }, ai: { total: 5, done: 3 }, other: { total: 1, done: 0 } }, openItems: items }] });
     expect(feed({ hub, now, batches: [] }).plane).toMatchObject({ open: 5, total: 9, done: 4, inProgress: 2, start: '2026-11-16', end: '2026-11-22', byRoute: { pedro: { total: 3, done: 1 } }, openItems: items });
+    const q = fakeHub({ cycle: [{ id: 'd', generatedAt: 'T2', open: 1, needsPedro: 0, inReview: 0, inProgress: 0, total: 2, done: 1, lost: 0, queue: 'next-up', cycle: { name: 'Next up', start: '2026-11-16', end: '2026-11-16' }, byRoute: { pedro: { total: 0, done: 0 }, ai: { total: 2, done: 1 }, other: { total: 0, done: 0 } }, openItems: [] }] });
+    expect(feed({ hub: q, now, batches: [] }).plane).toMatchObject({ cycle: 'Next up', queue: true, total: 2 });
     const old = fakeHub({ cycle: [{ id: 'd', generatedAt: 'T2', open: 5, needsPedro: 2, inReview: 1 }] });
     expect('total' in feed({ hub: old, now, batches: [] }).plane!).toBe(false);
   });

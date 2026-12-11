@@ -38,6 +38,7 @@ function cycleDetail(p: HubRecord): Record<string, unknown> {
     inProgress: typeof p.inProgress === 'number' ? p.inProgress : undefined,
     start: c.start,
     end: c.end,
+    queue: p.queue === 'next-up' ? true : undefined,
     byRoute: p.byRoute,
     // The producer caps this list at 15, so `open` beside it is the full count.
     openItems: Array.isArray(p.openItems) ? p.openItems : undefined,
