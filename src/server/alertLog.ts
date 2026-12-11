@@ -34,7 +34,8 @@ export function alertShortId(key: string): string {
 export interface AlertEvent {
   ts: string;
   id: string;
-  kind: 'down' | 'up' | 'info';
+  /** `notify`, `report` and `desk` are the free-text DMs: /v1/notify, the scheduled reports and the merge desk. */
+  kind: 'down' | 'up' | 'info' | 'notify' | 'report' | 'desk';
   monitors: string[];
   detail: string;
   requestId?: string;
@@ -45,6 +46,17 @@ export { redact };
 export function alertLogPath(): string {
   if (config.alerts.logPath) return config.alerts.logPath;
   return config.alerts.statePath ? join(dirname(config.alerts.statePath), 'alert-events.jsonl') : '';
+}
+
+/**
+ * An ID for a free-text DM that is not a Kuma alert (notify, reports, the desk). Pedro asked on
+ * 2026-12-11 that everything that reaches Discord carry an ID Claude can look up. `line` goes at
+ * the end of the message, small, and `record()` runs once Discord took it, so the log holds what
+ * was shown. The body is cut and redacted like an alert's probe message.
+ */
+export function stampPost(kind: 'notify' | 'report' | 'desk', from: string, text: string): { id: string; line: string; record: () => void } {
+  const id = standaloneAlertId(from);
+  return { id, line: `-# ref ${id}`, record: () => recordAlert(kind, id, [from], text) };
 }
 
 /** One generation is kept: past this size the log moves to <path>.1 and a new one starts. */

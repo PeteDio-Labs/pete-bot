@@ -21,6 +21,7 @@ import { z } from 'zod';
 import type { Client, DMChannel } from 'discord.js';
 import { config } from '../../config.js';
 import { logger } from '../../utils/index.js';
+import { stampPost } from '../alertLog.js';
 
 // Discord caps message content at 2000 characters. The header takes at most 105 of them
 // (`**` + 100 + `**` + a newline), so the message gets the rest with room to spare.
@@ -67,10 +68,12 @@ export function createNotifyHandler(client: Client, keep: KeepReport = () => fal
       const user = await client.users.fetch(config.discord.ownerUserId);
       const dm = (await user.createDM()) as DMChannel;
       // A sender can type anything, so no mention in it may ping anyone.
-      const sent = await dm.send({ content: `**${from}**\n${message}`, allowedMentions: { parse: [] } });
+      const stamp = stampPost('notify', from, message);
+      const sent = await dm.send({ content: `**${from}**\n${message}\n${stamp.line}`, allowedMentions: { parse: [] } });
+      stamp.record();
       // Log who and which message, never the body: it is a private note to Pedro.
-      logger.info(`/v1/notify delivered a message from ${from} as ${sent.id}`);
-      res.json({ ok: true, action: 'sent', channelId: dm.id, messageId: sent.id });
+      logger.info(`/v1/notify delivered a message from ${from} as ${sent.id} (${stamp.id})`);
+      res.json({ ok: true, action: 'sent', channelId: dm.id, messageId: sent.id, ref: stamp.id });
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       logger.error(`/v1/notify could not DM the owner: ${detail}`);

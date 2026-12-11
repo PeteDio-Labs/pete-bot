@@ -1,5 +1,7 @@
 /**
- * get_alert: look up one pete-bot Discord alert by the short ID it shows (AL-7K3F9).
+ * get_alert: look up one pete-bot Discord message by the short ID it shows (AL-7K3F9). Kuma alerts
+ * carry it in the embed footer. Every other DM (/v1/notify, the reports, the merge desk) ends with a
+ * small `ref AL-XXXXX` line, and its record has kind `notify`, `report` or `desk`.
  *
  * Read-only. It reads the append-only alert log that pete-bot writes on the same host; it
  * holds no credential and calls nothing. A missing log or an unknown ID is an error that says
@@ -34,7 +36,7 @@ export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
   return {
     name: 'get_alert',
     description:
-      'Look up one pete-bot Discord alert by the ID in its footer (AL-XXXXX): the monitors, the probe message, the request ID and the time of each post or edit. ' +
+      'Look up one pete-bot Discord message by the ID in its footer or its last `ref` line (AL-XXXXX): the kind (down, up, notify, report or desk), the sender or monitors, the probe message, the request ID and the time of each post or edit. ' +
       'The result says how many log lines it examined, so an unknown ID reads as not found, not as a quiet system.',
     input,
     async run({ id: raw }: z.infer<typeof input>) {

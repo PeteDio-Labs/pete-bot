@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { config } from '../config.js';
 import { withRequestId } from '../utils/requestId.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { ALERT_LOG_MAX_BYTES, alertShortId, recordAlert, redact, standaloneAlertId } from './alertLog.js';
+import { ALERT_LOG_MAX_BYTES, alertShortId, recordAlert, redact, standaloneAlertId, stampPost } from './alertLog.js';
 import { inputJsonSchema } from '../mcp-kit/tool.js';
 import { alertTool } from '../lab/tools/alerts.js';
 
@@ -70,6 +70,16 @@ describe('recordAlert and get_alert', () => {
     expect(res.data.events).toHaveLength(2);
     expect(res.data.requestIds).toEqual(['req-abcdef12']);
     expect(res.source).toContain('2 log lines');
+  });
+  it('gives a free-text DM an ID that get_alert finds, with its kind and sender', async () => {
+    const path = tmpLog();
+    config.alerts.logPath = path;
+    const stamp = stampPost('report', 'reports', 'Needs you, 2026-12-11 token=abc123');
+    expect(stamp.line).toBe(`-# ref ${stamp.id}`);
+    stamp.record();
+    const res = (await alertTool(path).run({ id: stamp.id })) as { data: { events: { kind: string; monitors: string[]; detail: string }[] } };
+    expect(res.data.events[0]).toMatchObject({ kind: 'report', monitors: ['reports'] });
+    expect(res.data.events[0]!.detail).not.toContain('abc123');
   });
   it('errors with what it read for an unknown ID, a bad ID and a missing log', async () => {
     const path = tmpLog();

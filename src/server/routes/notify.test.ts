@@ -75,10 +75,11 @@ describe('delivery', () => {
   it('sends the sender and the message as one DM and returns the ids', async () => {
     const { client, send } = fakeDiscord();
     const res = await post(client).send({ from: 'goofy-skate-cc', message: 'GOOF-18 pilot is done' }).expect(200);
-    expect(res.body).toEqual({ ok: true, action: 'sent', channelId: 'dm-1', messageId: 'msg-1' });
+    expect(res.body).toEqual({ ok: true, action: 'sent', channelId: 'dm-1', messageId: 'msg-1', ref: expect.stringMatching(/^AL-[0-9A-HJKMNP-TV-Z]{5}$/) });
     expect(send).toHaveBeenCalledTimes(1);
+    // Every DM ends with a reference Claude can look up with get_alert.
     expect(send).toHaveBeenCalledWith({
-      content: '**goofy-skate-cc**\nGOOF-18 pilot is done',
+      content: `**goofy-skate-cc**\nGOOF-18 pilot is done\n-# ref ${res.body.ref}`,
       allowedMentions: { parse: [] },
     });
   });
