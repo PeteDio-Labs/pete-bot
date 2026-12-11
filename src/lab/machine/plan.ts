@@ -44,6 +44,22 @@ export function parsePlan(text: string): Plan | null {
 }
 
 /** Drops a trailing year from a title unless the user typed that very year ("Blade Runner 2049"). */
+/** Why a reply is not a plan, in a few words and without the reply's own text. For the replay's log. */
+export function explainPlanFailure(text: string): string {
+  const start = text.indexOf('{');
+  if (start < 0) return 'no JSON object in the reply';
+  for (let end = text.lastIndexOf('}'); end > start; end = text.lastIndexOf('}', end - 1)) {
+    try {
+      const parsed = PlanSchema.safeParse(JSON.parse(text.slice(start, end + 1)));
+      if (parsed.success) return 'valid plan';
+      return `schema: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.') || '(root)'} ${i.message}`.slice(0, 80)).join('; ')}`;
+    } catch {
+      // A shorter slice may still be the object.
+    }
+  }
+  return 'JSON object does not parse';
+}
+
 const stripYear = (t: string, question: string): string => {
   const m = /\s*\(?\b(1[89]\d\d|2[01]\d\d)\b\)?\s*$/.exec(t);
   if (!m || new RegExp(`\\b${m[1]}\\b`).test(question)) return t;

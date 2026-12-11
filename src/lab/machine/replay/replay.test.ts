@@ -57,6 +57,16 @@ describe('scoring', () => {
     expect(e.metrics.writeRecall).toBeLessThan(1);
     expect(e.failures.join(' ')).toContain('write');
   });
+  it('says why a plan did not parse, without echoing the reply', async () => {
+    const r = await runReplay(CASES.slice(0, 2), AVAILABLE, async () => ({ content: [{ type: 'text', text: '{"intent":"party","steps":[]}' }], stop_reason: 'end_turn' }), 'qwen');
+    expect(r[0]?.plan).toBeNull();
+    expect(r[0]?.why).toContain('schema');
+    expect(r[0]?.why).toContain('intent');
+    const none = await runReplay(CASES.slice(0, 1), AVAILABLE, async () => ({ content: [{ type: 'text', text: 'banana' }], stop_reason: 'end_turn' }), 'qwen');
+    expect(none[0]?.why).toBe('no JSON object in the reply');
+    const dead = await runReplay(CASES.slice(0, 1), AVAILABLE, async () => { throw new Error('boom'); }, 'qwen');
+    expect(dead[0]?.why).toContain('model call failed');
+  });
   it('fails when nothing was examined', () => {
     const e = evaluate([], THRESHOLDS);
     expect(e.pass).toBe(false);
