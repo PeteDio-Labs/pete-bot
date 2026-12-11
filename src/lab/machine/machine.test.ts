@@ -99,6 +99,19 @@ describe('plan prompt examples', () => {
   });
 });
 
+describe('empty fields (replay 2026-12-11)', () => {
+  it('reads an empty or null optional field as absent', () => {
+    const p = parsePlan('{"intent":"queue","title":"","season":null,"year":null,"steps":[],"ask_user":null}');
+    expect(p?.intent).toBe('queue');
+    expect(p?.title).toBeUndefined();
+    expect(parsePlan('{"intent":"missing","title":"  ","steps":["ask_doctor"]}')?.steps[0]?.tool).toBe('ask_doctor');
+  });
+  it('still refuses a plan with no intent or a bad one', () => {
+    expect(parsePlan('{"intent":"","steps":[]}')).toBeNull();
+    expect(parsePlan('{"title":"X","steps":[]}')).toBeNull();
+  });
+});
+
 describe('validatePlan: review fixes', () => {
   const available = new Set(['ask_doctor', 'trace_request', 'list_queue', 'check_vpn', 'check_storage_pools', 'check_indexers']);
   it('keeps a year the user typed inside the title', () => {
