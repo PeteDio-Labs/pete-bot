@@ -76,14 +76,23 @@ async function section(db: Db, name: string, now: number = Date.now()): Promise<
   }
 }
 
-export async function handle(req: Req, db: Db, now: () => number = Date.now): Promise<Res> {
+/** Reads the Lab copy of the dashboard. Returns the parsed body, or null when the Lab did not answer in time or answered badly. */
+export type LabRead = () => Promise<unknown | null>;
+
+export async function handle(req: Req, db: Db, now: () => number = Date.now, lab?: LabRead): Promise<Res> {
   try {
     if (req.method === 'GET' && req.path === '/api/health') {
       // A read that throws is a 500 below, so the check goes red when the table cannot be read. It returns no data.
       await db.get('health#probe', 'ok');
       return reply(200, { ok: true });
     }
-    if (req.method === 'GET' && req.path === '/api/dashboard') return await dashboard(db, now);
+    if (req.method === 'GET' && req.path === '/api/dashboard') {
+      // Lab first, AWS second, decided per request. A dead tunnel (Cloudflare 530), a timeout, a bad body
+      // and a thrown error all land on the stored AWS copy, and the next request tries the Lab again.
+      const fromLab = lab ? await lab().catch(() => null) : null;
+      if (isObj(fromLab)) return reply(200, { ...fromLab, source: 'lab' });
+      return await dashboard(db, now);
+    }
     if (req.method === 'POST' && req.path === '/api/ingest/status') return await ingestStatus(req, db, now);
     if (req.method === 'POST' && req.path === '/api/ingest/section') return await ingestSection(req, db, now);
     if (req.method === 'POST' && req.path === '/api/switch') return await requestSwitch(req, db, now);
@@ -167,7 +176,7 @@ export async function handler(event: { rawPath?: string; body?: string; isBase64
   const db = await dynamoDb(process.env.TABLE_NAME ?? '');
   const raw = event.body ?? null;
   const body = raw !== null && event.isBase64Encoded ? Buffer.from(raw, 'base64').toString('utf8') : raw;
-  return handle({ method: event.requestContext?.http?.method ?? '', path: event.rawPath ?? '', body }, db);
+  return handle({ method: event.requestContext?.http?.method ?? '', path: event.rawPath ?? '', body }, db, Date.now, labRead());
 }
 
 let cached: Db | null = null;
@@ -188,4 +197,21 @@ async function dynamoDb(table: string): Promise<Db> {
     },
   };
   return cached;
+}
+
+/**
+ * The Lab read, built from LAB_URL, LAB_ACCESS_ID and LAB_ACCESS_SECRET. All three or none: with none, the Lambda
+ * answers from DynamoDB only. The wait is LAB_TIMEOUT_MS (default 2000). Cloudflare Access sees a service token.
+ */
+export function labRead(env: Record<string, string | undefined> = process.env, fetcher: typeof fetch = fetch): LabRead | undefined {
+  const url = env.LAB_URL;
+  const id = env.LAB_ACCESS_ID;
+  const secret = env.LAB_ACCESS_SECRET;
+  if (!url || !id || !secret) return undefined;
+  const ms = Number(env.LAB_TIMEOUT_MS) > 0 ? Number(env.LAB_TIMEOUT_MS) : 2000;
+  return async () => {
+    const res = await fetcher(url, { headers: { 'CF-Access-Client-Id': id, 'CF-Access-Client-Secret': secret }, signal: AbortSignal.timeout(ms), redirect: 'error' });
+    if (!res.ok) return null;
+    return await res.json();
+  };
 }

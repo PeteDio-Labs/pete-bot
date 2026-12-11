@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { handle, type Db, type Req } from '../api/handler.ts';
+import { handle, labRead, type Db, type Req } from '../api/handler.ts';
 import { parseDashboard } from '../src/model.ts';
 import fixture from '../fixtures/dashboard.json';
 
@@ -122,5 +122,27 @@ describe('health', () => {
     const r = await call(broken, { method: 'GET', path: '/api/health', body: null });
     expect(r.statusCode).toBe(500);
     expect(r.body).not.toContain('table gone');
+  });
+});
+
+describe('Lab first, AWS second', () => {
+  const get: Req = { method: 'GET', path: '/api/dashboard', body: null };
+  test('a Lab answer wins and says so', async () => {
+    const res = await handle(get, memDb(), () => NOW, async () => ({ needs: [] }));
+    expect(JSON.parse(res.body).source).toBe('lab');
+  });
+  test('a Lab null, a throw and a non-object each fall back to the stored copy', async () => {
+    for (const lab of [async () => null, async () => { throw new Error('530'); }, async () => 'oops']) {
+      const res = await handle(get, memDb(), () => NOW, lab);
+      expect(JSON.parse(res.body).source).toBe('aws');
+    }
+  });
+  test('labRead is off without all three settings and maps a non-2xx to null', async () => {
+    expect(labRead({ LAB_URL: 'https://x' })).toBeUndefined();
+    const env = { LAB_URL: 'https://x/api/dashboard', LAB_ACCESS_ID: 'i', LAB_ACCESS_SECRET: 's' };
+    const bad = labRead(env, (async () => new Response('', { status: 530 })) as unknown as typeof fetch);
+    expect(await bad!()).toBeNull();
+    const good = labRead(env, (async () => new Response('{"a":1}')) as unknown as typeof fetch);
+    expect(await good!()).toEqual({ a: 1 });
   });
 });
