@@ -32,6 +32,18 @@ export interface ReviewRequest {
   finishedAt?: string;
   /** For failed and rate_limited: the last lines of the gate's output. For done: the verdict. */
   detail?: string;
+  /** For rate_limited: the window codex-quota says refused the run, such as `5-hour` or `weekly`. */
+  blockedBy?: string;
+  /** For rate_limited: codex-quota's per-window lines (used %, reset in ET), so a thread reports the real limit. */
+  limits?: string[];
+}
+
+/** Reads codex-quota's `BLOCKED BY:` line and its per-window lines out of the gate's output. */
+export function parseQuota(tail: string): { blockedBy?: string; limits: string[] } {
+  const lines = tail.split('\n').map((l) => l.trim());
+  const blocked = lines.find((l) => l.startsWith('BLOCKED BY:'));
+  const limits = lines.filter((l) => /% used, limit [\d.]+%, resets /.test(l) || /^(5-hour|weekly): not in the answer/.test(l));
+  return { blockedBy: blocked?.slice('BLOCKED BY:'.length).trim(), limits };
 }
 
 export type RequestOutcome =
@@ -113,7 +125,12 @@ export class CodexReviewRequests {
       const r = await this.deps.queue.enqueue(repo, pr, request.effort);
       if (!r.ok) {
         const quota = QUOTA.test(r.tail);
-        finish(quota ? 'rate_limited' : 'failed', quota ? `Codex is out of quota. ${r.tail}` : `codex-review exited ${r.exitCode ?? 'killed'}. ${r.tail}`);
+        const q = quota ? parseQuota(r.tail) : undefined;
+        finish(quota ? 'rate_limited' : 'failed', quota ? `Codex refused the run${q?.blockedBy ? `: blocked by ${q.blockedBy}` : ' (the gate output names no window)'}. ${r.tail}` : `codex-review exited ${r.exitCode ?? 'killed'}. ${r.tail}`);
+        if (q) {
+          if (q.blockedBy) request.blockedBy = q.blockedBy;
+          if (q.limits.length > 0) request.limits = q.limits;
+        }
         this.deps.log.warn(`codex second opinion: ${repo}#${pr} at ${sha.slice(0, 7)} ${request.state}`);
         return;
       }

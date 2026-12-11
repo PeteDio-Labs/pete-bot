@@ -86,7 +86,7 @@ export function codexReviewStatusTool(cfg: CodexReviewConfig): LabTool {
     aliases: ['codex_review_status'],
     description:
       'Where a Codex second opinion stands for one PR: the request (queued, done, failed or rate_limited, with the gate output) and every Codex review GitHub shows, each marked onHead or stale. ' +
-      '`rate_limited` means Codex is out of quota; it is not a clean review. A review with onHead false says nothing about the current head.',
+      '`rate_limited` means Codex refused the run on a limit; `request.blockedBy` names the window (5-hour or weekly) and `request.limits` lists each window with used % and reset time in ET. Report that window, never a guess. It is not a clean review. A review with onHead false says nothing about the current head.',
     input,
     async run({ repo: r, pr: n }: z.infer<typeof input>) {
       const { body } = await call(cfg, 'GET', r, n);

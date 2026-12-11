@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { CodexReviewRequests } from './review-requests.js';
+import { CodexReviewRequests, parseQuota } from './review-requests.js';
 import { CODEX_LOGIN } from './codex.js';
 import type { QueueResult } from './codex.js';
 
@@ -122,11 +122,25 @@ describe('result', () => {
     await settle();
     expect((await quota.reqs.status('petedio-iac', 5)).request).toMatchObject({ state: 'rate_limited' });
 
+    const named = setup({ result: { ok: false, exitCode: 1, tail: '5-hour: 100% used, limit 100%, resets 2026-12-11 09:40 AM ET (over) [primary]\nweekly: 85% used, limit 100%, resets 2026-12-16 12:46 AM ET (ok) [secondary]\nOpenAI reports the limit reached: rate_limit_reached\nBLOCKED BY: 5-hour' } });
+    await named.reqs.request('petedio-iac', 5);
+    named.release();
+    await settle();
+    const req = (await named.reqs.status('petedio-iac', 5)).request;
+    expect(req).toMatchObject({ state: 'rate_limited', blockedBy: '5-hour' });
+    expect(req?.limits).toHaveLength(2);
+    expect(req?.detail).toContain('blocked by 5-hour');
+    expect(parseQuota('weekly: 99.5% used, limit 99.5%, resets x (over)\nBLOCKED BY: weekly')).toEqual({ blockedBy: 'weekly', limits: ['weekly: 99.5% used, limit 99.5%, resets x (over)'] });
+    expect(parseQuota('rate_limit_reached')).toEqual({ blockedBy: undefined, limits: [] });
+
     const other = setup({ result: { ok: false, exitCode: 255, tail: 'ssh: connect refused' } });
     await other.reqs.request('petedio-iac', 5);
     other.release();
     await settle();
-    expect((await other.reqs.status('petedio-iac', 5)).request).toMatchObject({ state: 'failed' });
+    const failed = (await other.reqs.status('petedio-iac', 5)).request;
+    expect(failed).toMatchObject({ state: 'failed' });
+    expect(failed?.blockedBy).toBeUndefined();
+    expect(failed?.limits).toBeUndefined();
   });
 
   it('allows a new request after a failure', async () => {
