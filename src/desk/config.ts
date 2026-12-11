@@ -90,6 +90,9 @@ export interface DeskEnv {
   DESK_QWEN_URL?: string;
   DESK_QWEN_MODEL?: string;
   DESK_FALLBACK_AFTER_MS?: string;
+  /** The model gateway (PET-964). Both set sends the Qwen review through it. */
+  LLM_GATEWAY_URL?: string;
+  LLM_GATEWAY_TOKEN?: string;
 }
 
 /** The names codex-review-gate on codex-248 accepts. A wider name never reaches ssh. */

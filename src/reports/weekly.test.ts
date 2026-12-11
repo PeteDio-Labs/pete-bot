@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { GithubReads } from './collect.js';
 import { createDashboardApp } from './dashboard.js';
 import { DASHBOARD_HTML } from './dashboardPage.js';
-import { buildWeek, cleanSummary, dueWeeks, biggestGroups, groupPrs, lintSummary, summaryPrompt, needsRebuild, ollamaSummarizer, WeekStore, WeeklyRunner, type WeekPr, type WeekRecord } from './weekly.js';
+import { buildWeek, cleanSummary, dueWeeks, biggestGroups, groupPrs, lintSummary, summaryPrompt, needsRebuild, ollamaSummarizer, gatewaySummarizer, WeekStore, WeeklyRunner, type WeekPr, type WeekRecord } from './weekly.js';
 import { loadWeeklySettings } from './weeklySettings.js';
 import { openReportDb } from './db.js';
 
@@ -82,6 +82,30 @@ describe('summaries', () => {
   it('fails on a non-200', async () => {
     const f = (async () => new Response('', { status: 500 })) as unknown as typeof fetch;
     await expect(ollamaSummarizer('http://x', 'm', f)([], WEEK)).rejects.toThrow('HTTP 500');
+  });
+});
+
+describe('gatewaySummarizer', () => {
+  const G = { url: 'http://127.0.0.1:3100', token: 'g'.repeat(40) };
+  const one: WeekPr[] = [{ repo: 'a', number: 1, title: 'plain', url: '', author: 'x', mergedAt: '', petKeys: [] }];
+  const never = async () => { throw new Error('direct was called'); };
+  it('asks the gateway as weekly-report at priority 9 and appends the ranked groups itself', async () => {
+    const f = (async (u: string, init: RequestInit) => {
+      expect(u).toBe('http://127.0.0.1:3100/v1/chat');
+      expect(JSON.parse(String(init.body))).toMatchObject({ caller: 'weekly-report', priority: 9, maxTokens: 300 });
+      return new Response(JSON.stringify({ ok: true, text: '<think>x</think>Focus.' }));
+    }) as unknown as typeof fetch;
+    expect(await gatewaySummarizer(G, never, f)(one, WEEK)).toBe('Focus. Biggest groups: a (no PET key) 1 PR.');
+  });
+  it('falls back to the direct summarizer only when the gateway is unreachable', async () => {
+    const f = (async () => { throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' }); }) as unknown as typeof fetch;
+    expect(await gatewaySummarizer(G, async () => 'direct', f)(one, WEEK)).toBe('direct');
+  });
+  it('throws on a gateway error and on an empty answer, and never asks Ollama direct', async () => {
+    const e = (async () => new Response('{}', { status: 502 })) as unknown as typeof fetch;
+    await expect(gatewaySummarizer(G, never, e)(one, WEEK)).rejects.toThrow('502');
+    const empty = (async () => new Response(JSON.stringify({ ok: true, text: '' }))) as unknown as typeof fetch;
+    await expect(gatewaySummarizer(G, never, empty)(one, WEEK)).rejects.toThrow('no text');
   });
 });
 

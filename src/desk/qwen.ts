@@ -10,6 +10,7 @@
  * A local 8B model reviews worse than Codex. That is the price of tier 1 not waiting on quota.
  */
 import { circuitBreaker, HttpStatusError, withRetry } from '../utils/resilience.js';
+import { GatewayUnreachable, gatewayChat, type GatewaySettings } from '../clients/llmGateway.js';
 import type { QwenVerdict } from './decide.js';
 
 export interface QwenReviewer {
@@ -71,6 +72,45 @@ export function ollamaReviewer(s: QwenSettings, fetchImpl: typeof fetch = fetch)
       );
       const body = (await res.json()) as { message?: { content?: string } };
       return parseVerdict(body.message?.content ?? '');
+    },
+  };
+}
+
+/**
+ * The same review through llm-gateway, queued and audited as caller `desk-review`. Priority 7 puts it behind
+ * alert triage (0) and lab-agent's answers (5, the gateway's default), because a held PR can wait and a person cannot.
+ * The timeout covers the wait in the queue and the run.
+ *
+ * Only a gateway that cannot be reached falls back to `direct`. A gateway that answers with an error throws:
+ * that call is on the record, and the desk holds the PR until its next pass.
+ */
+export function gatewayReviewer(g: GatewaySettings, s: QwenSettings, direct: QwenReviewer, fetchImpl: typeof fetch = fetch): QwenReviewer {
+  return {
+    async review({ title, diff }) {
+      if (diff.length > s.maxDiffChars) return 'too-large';
+      try {
+        const body = await gatewayChat(
+          g,
+          {
+            caller: 'desk-review',
+            priority: 7,
+            numCtx: s.numCtx,
+            maxTokens: 512,
+            messages: [
+              { role: 'system', content: SYSTEM },
+              { role: 'user', content: `Title: ${title.slice(0, 200)}\n\nDiff:\n${diff}` },
+            ],
+          },
+          s.timeoutMs,
+          undefined,
+          fetchImpl,
+        );
+        return parseVerdict(body.message.content);
+      } catch (err) {
+        if (!(err instanceof GatewayUnreachable)) throw err;
+        console.warn(`desk: ${err.message}; asking Ollama direct, this review is not audited`);
+        return direct.review({ title, diff });
+      }
     },
   };
 }

@@ -19,6 +19,7 @@
  */
 import type { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
+import { GatewayUnreachable, gatewayChat, type GatewaySettings } from '../clients/llmGateway.js';
 import { openReportDb } from './db.js';
 import { collectGithub, type GithubReads } from './collect.js';
 import { AUTHOR_LABELS, countWeek, weekStart } from './merged.js';
@@ -190,6 +191,34 @@ export function ollamaSummarizer(baseUrl: string, model = WEEKLY_MODEL, fetchImp
     const body = (await res.json()) as { message?: { content?: string } };
     // The model writes the sentence. The code adds the ranked groups, so the counts cannot drift.
     return `${cleanSummary(body.message?.content ?? '')} ${biggestGroups(prs)}`;
+  };
+}
+
+/**
+ * Summarizes through llm-gateway, queued and audited as caller `weekly-report` at the lowest priority (9):
+ * the report runs once a week and nobody waits on it. The gateway runs chat calls at temperature 0.
+ * Only a gateway that cannot be reached falls back to `direct`. A gateway that answers with an error throws,
+ * and the runner tries the week again on its next pass.
+ */
+export function gatewaySummarizer(g: GatewaySettings, direct: Summarize, fetchImpl: typeof fetch = fetch, timeoutMs = 180_000): Summarize {
+  return async (prs, week) => {
+    const { system, user } = summaryPrompt(prs, week);
+    let content: string;
+    try {
+      const body = await gatewayChat(
+        g,
+        { caller: 'weekly-report', priority: 9, numCtx: 8192, maxTokens: 300, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] },
+        timeoutMs,
+        undefined,
+        fetchImpl,
+      );
+      content = body.message.content;
+    } catch (err) {
+      if (!(err instanceof GatewayUnreachable)) throw err;
+      console.warn(`weekly: ${err.message}; asking Ollama direct, this call is not audited`);
+      return direct(prs, week);
+    }
+    return `${cleanSummary(content)} ${biggestGroups(prs)}`;
   };
 }
 

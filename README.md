@@ -532,6 +532,7 @@ To turn it on, set `REPORTS_MODE=on` and these variables:
 | `WEEKLY_ACCESS_AGENTS` | Optional. `<32 hex>.access=<name>` pairs for Access service tokens, such as the staging site's proxy. An agent can send GET requests only; the summary route refuses it. |
 | `WEEKLY_DASH_HOST`, `WEEKLY_DASH_PORT` | Listener address. Default `127.0.0.1:3018`. |
 | `WEEKLY_OLLAMA_URL` | Default `http://192.168.50.246:11434`. |
+| `LLM_GATEWAY_URL`, `LLM_GATEWAY_TOKEN` | Both set sends every pete-bot model call through llm-gateway's `POST /v1/chat`: Kuma triage as caller `kuma-triage` (priority 0), the merge desk's Qwen review as `desk-review` (priority 7) and the weekly summary as `weekly-report` (priority 9). Only an unreachable gateway falls back to Ollama direct, and the log says so. The deploy reads the bearer from `kv/callers/internal/llm-gateway-shared` first and from `kv/services/llm-gateway` (`ask_token`) as the fallback (`PET-986`). |
 
 If Qwen cannot answer, the week keeps its count and shows "Summary not generated" with the reason. `/health` on the bot reports `weekly`, and `/health` on port 3018 reports the stored weeks and the last attempt.
 

@@ -23,9 +23,10 @@ import { INSIGHT_KIND, insightRecord } from './hubInsight.js';
 import { collectGithub } from './collect.js';
 import { readKuma } from '../lab/tools/kuma.js';
 import { localTime } from './schedule.js';
-import { ollamaSummarizer, WeekStore, WeeklyRunner } from './weekly.js';
+import { gatewaySummarizer, ollamaSummarizer, WeekStore, WeeklyRunner } from './weekly.js';
 import { loadBackupConfig, ReportBackup, s3Target, type BackupEnv } from './backup.js';
 import { openReportDb } from './db.js';
+import { gatewayFromEnv } from '../clients/llmGateway.js';
 import { config } from '../config.js';
 import { cachedStaging } from '../failover/staging.js';
 import { cachedBackups } from '../failover/backups.js';
@@ -168,7 +169,9 @@ async function startWeekly(s: ReportSettings, env: WeeklyEnv & BackupEnv & Repor
     const store = new WeekStore(w.dir);
     hub = new ReportHub(w.dir);
     const gh = new GitHubApp({ appId: s.appId, installationId: s.installationId, privateKeyPem: s.privateKeyPem, org: s.org });
-    const summarize = ollamaSummarizer(w.ollamaUrl);
+    const direct = ollamaSummarizer(w.ollamaUrl);
+    const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
+    const summarize = gateway ? gatewaySummarizer(gateway, direct) : direct;
     weeklyRunner = new WeeklyRunner({ gh, org: s.org, repos: s.repos, store, summarize, log: logger });
     const ledger = new Ledger(w.dir, (m) => logger.warn(`[Ledger] ${m}`));
     const sample = async (): Promise<void> => {
