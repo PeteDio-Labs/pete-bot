@@ -57,6 +57,19 @@ describe('the hub', () => {
     expect(res.body.outcome).toBe('recorded');
     expect(poster.post).not.toHaveBeenCalled();
   });
+  it('records a mistyped severity as sent and posts nothing', async () => {
+    const poster = { post: vi.fn() };
+    const res = await send(app(poster), { from: 'x', message: 'm', severity: 'urgent' }).expect(200);
+    expect(res.body.outcome).toBe('recorded');
+    expect(poster.post).not.toHaveBeenCalled();
+    expect(events()[0]).toMatchObject({ severity: 'urgent', outcome: 'recorded' });
+  });
+  it('does not let one sender suppress another through a colon in its name', async () => {
+    const poster = { post: vi.fn(async () => ({ messageId: 'm' })) };
+    const a = app(poster);
+    await send(a, { from: 'a:b', message: 'm', severity: 'page', key: 'c' });
+    expect((await send(a, { from: 'a', message: 'm', severity: 'page', key: 'b:c' })).body.outcome).toBe('posted');
+  });
   it('records a repeat of the same key and does not post it twice, then posts again after the window', async () => {
     let t = 1_000_000;
     const gate = new RepeatGate(() => t);

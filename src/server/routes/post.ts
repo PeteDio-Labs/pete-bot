@@ -11,13 +11,14 @@ import type { Client, DMChannel } from 'discord.js';
 import { config } from '../../config.js';
 import { logger } from '../../utils/index.js';
 import { recordAlert, standaloneAlertId } from '../alertLog.js';
-import { RepeatGate, SEVERITIES, wantsDm, type Outcome, type Poster } from '../../hub/hub.js';
+import { RepeatGate, SEVERITIES, wantsDm, type Outcome, type Poster, type Severity } from '../../hub/hub.js';
 
 const PostSchema = z.object({
   from: z.string().trim().min(1).max(100),
   message: z.string().trim().min(1).max(1800),
   // Missing means record only: a sender the policy has not met cannot ping anyone.
-  severity: z.enum(SEVERITIES).default('log'),
+  // A typo is recorded under the name sent and treated as `log`, so it never posts and never vanishes.
+  severity: z.string().trim().min(1).max(20).default('log'),
   /** Same key, same problem: a repeat inside six hours is recorded and not posted again. */
   key: z.string().trim().min(1).max(200).optional(),
 });
@@ -48,16 +49,19 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
       res.status(400).json({ error: 'bad payload', detail: parsed.error.issues.slice(0, 3) });
       return;
     }
-    const { from, message, severity, key } = parsed.data;
+    const { from, message, key } = parsed.data;
+    const sent = parsed.data.severity;
+    const severity: Severity = (SEVERITIES as readonly string[]).includes(sent) ? (sent as Severity) : 'log';
+    const gateKey = key ? JSON.stringify([from, key]) : '';
     const id = standaloneAlertId(from);
-    const record = (outcome: Outcome): void => recordAlert('hub', id, [from], message, { severity, outcome });
+    const record = (outcome: Outcome): void => recordAlert('hub', id, [from], message, { severity: sent, outcome });
 
     if (!wantsDm(severity)) {
       record('recorded');
       res.json({ ok: true, id, outcome: 'recorded' satisfies Outcome });
       return;
     }
-    if (key && gate.repeats(`${from}:${key}`)) {
+    if (key && gate.repeats(gateKey)) {
       record('repeat');
       res.json({ ok: true, id, outcome: 'repeat' satisfies Outcome });
       return;
@@ -68,7 +72,7 @@ export function createPostHandler(poster: Poster, gate: RepeatGate = new RepeatG
       logger.info(`/v1/post posted from ${from} as ${sent.messageId} (${id})`);
       res.json({ ok: true, id, outcome: 'posted' satisfies Outcome, messageId: sent.messageId });
     } catch (err) {
-      if (key) gate.forget(`${from}:${key}`);
+      if (key) gate.forget(gateKey);
       record('failed');
       const detail = err instanceof Error ? err.message : String(err);
       logger.error(`/v1/post could not post: ${detail}`);
