@@ -142,11 +142,19 @@ describe('gatewayReviewer', () => {
     const f = (async () => { throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' }); }) as unknown as typeof fetch;
     expect(await gatewayReviewer(G, S, { review: async () => 'block' }, f).review({ title: 't', diff: 'x' })).toBe('block');
   });
-  it('throws, and never asks Ollama direct, when the gateway answers with an error or late', async () => {
-    const e502 = (async () => new Response('{"error":"x"}', { status: 502 })) as unknown as typeof fetch;
+  it('tries the gateway once more after an error or a late answer, then throws, and never asks Ollama direct', async () => {
+    let n = 0;
+    const e502 = (async () => { n++; return new Response('{"error":"x"}', { status: 502 }); }) as unknown as typeof fetch;
     await expect(gatewayReviewer(G, S, never, e502).review({ title: 't', diff: 'x' })).rejects.toThrow('502');
+    expect(n).toBe(2);
     const late = (async () => { throw new DOMException('timed out', 'TimeoutError'); }) as unknown as typeof fetch;
     await expect(gatewayReviewer(G, S, never, late).review({ title: 't', diff: 'x' })).rejects.toThrow('no answer');
+  });
+  it('reads the verdict from the second try when the first timed out at the gateway', async () => {
+    let n = 0;
+    const f = (async () => (++n === 1 ? new Response('{"ok":false}', { status: 502 }) : new Response(JSON.stringify({ ok: true, text: 'VERDICT: BLOCK\nsecret' })))) as unknown as typeof fetch;
+    expect(await gatewayReviewer(G, S, never, f).review({ title: 't', diff: 'x' })).toBe('block');
+    expect(n).toBe(2);
   });
   it('an empty gateway answer is unreadable, never clean', async () => {
     const f = (async () => new Response(JSON.stringify({ ok: true, text: '' }))) as unknown as typeof fetch;
