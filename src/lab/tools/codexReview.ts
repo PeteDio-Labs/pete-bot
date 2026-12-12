@@ -50,7 +50,7 @@ async function call(cfg: CodexReviewConfig, method: 'GET' | 'POST', repoName: st
   } catch {
     throw new LabToolError(`pete-bot answered HTTP ${res.status} with a body that is not JSON`);
   }
-  if (res.status === 401) throw new LabToolError('pete-bot refused the Pulse Codex token (HTTP 401)');
+  if (res.status === 401) throw new LabToolError('Reflex refused the Pulse Codex token (HTTP 401)');
   if (res.status === 503) throw new LabToolError('the merge desk is off, so there is no Codex queue to use');
   if (res.status === 403) throw new LabToolError(`refused: ${String(body.detail ?? 'not allowed')}`);
   if (!res.ok) throw new LabToolError(`pete-bot answered HTTP ${res.status}: ${String(body.detail ?? body.error ?? '').slice(0, 200)}`);
