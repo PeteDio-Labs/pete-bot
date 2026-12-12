@@ -168,7 +168,7 @@ export function cleanSummary(raw: string): string {
   return text.length > SUMMARY_CAP ? `${text.slice(0, SUMMARY_CAP - 1)}…` : text;
 }
 
-/** Summarizes through Ollama's /api/chat. `think: false`, as lab-agent does: Qwen3 would spend the budget thinking. */
+/** Summarizes through Ollama's /api/chat. `think: false`, as Pulse does: Qwen3 would spend the budget thinking. */
 export function ollamaSummarizer(baseUrl: string, model = WEEKLY_MODEL, fetchImpl: typeof fetch = fetch, timeoutMs = 90_000): Summarize {
   return async (prs, week) => {
     const { system, user } = summaryPrompt(prs, week);

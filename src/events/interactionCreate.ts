@@ -1,7 +1,7 @@
 /**
- * Slash-command handling. /status reports what pete-bot is holding; /update starts a media
+ * Slash-command handling. /status reports what Reflex is holding; /update starts a media
  * update through GitHub Actions and reports what it did (PET-395); /lab relays a question to
- * lab-agent (PET-669). /ask went in PET-518.
+ * Pulse (PET-669). /ask went in PET-518.
  *
  * ⚠ DEFER FIRST, ALWAYS. Discord kills an interaction that is not acknowledged within
  * three seconds, and an update run takes minutes. deferReply buys fifteen minutes;
@@ -56,7 +56,7 @@ async function handleStatus(interaction: ChatInputCommandInteraction): Promise<v
   logger.info('/status');
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-  // No tracerr line since PET-518: pete-bot calls nothing on tracerr. An unconfigured
+  // No tracerr line since PET-518: Reflex calls nothing on tracerr. An unconfigured
   // /update is the one state here that needs attention, so it alone turns the embed yellow.
   const incidents = openIncidents();
   const updates = Boolean(config.updates.token);
@@ -72,7 +72,7 @@ async function handleStatus(interaction: ChatInputCommandInteraction): Promise<v
     embeds: [
       new EmbedBuilder()
         .setColor(updates ? COLOR_OK : COLOR_WARN)
-        .setTitle('pete-bot status')
+        .setTitle('Reflex status')
         .setDescription(lines.join('\n')),
     ],
   });
@@ -161,7 +161,7 @@ async function handleUpdate(interaction: ChatInputCommandInteraction, run: typeo
   if (!config.updates.token) {
     await refuse(
       '/update is not configured',
-      '`GITHUB_UPDATES_TOKEN` is empty on this host, so pete-bot cannot start a run. See PET-395.',
+      '`GITHUB_UPDATES_TOKEN` is empty on this host, so Reflex cannot start a run. See PET-395.',
     );
     return;
   }
@@ -213,7 +213,7 @@ export function labEmbed(question: string, outcome: LabOutcome): EmbedBuilder {
     return new EmbedBuilder()
       .setColor(COLOR_WARN)
       .setTitle(title)
-      .setDescription('Not configured: `LAB_ASK_TOKEN` is empty, so lab-agent is not deployed on this host yet.');
+      .setDescription('Not configured: `LAB_ASK_TOKEN` is empty, so Pulse is not deployed on this host yet.');
   }
   if (outcome.kind === 'failed') {
     return new EmbedBuilder().setColor(COLOR_ERR).setTitle(title).setDescription(`No answer: ${outcome.reason.slice(0, 500)}`);
@@ -368,7 +368,7 @@ async function handleMediaButton(interaction: ButtonInteraction, store: PendingS
   const startedAt = Date.now();
   let message: { content?: string; embeds?: EmbedBuilder[] };
   try {
-    if ((proposal.action === 'update_check' || proposal.action === 'update_apply') && !config.updates.token) throw new Error('`GITHUB_UPDATES_TOKEN` is empty on this host, so pete-bot cannot start a run');
+    if ((proposal.action === 'update_check' || proposal.action === 'update_apply') && !config.updates.token) throw new Error('`GITHUB_UPDATES_TOKEN` is empty on this host, so Reflex cannot start a run');
     const result = await runProposal(proposal, { media: { ...config.lab, timeoutMs: config.media.timeoutMs }, update: run });
     askTotal.inc({ surface: 'media', status: result.kind === 'text' ? (result.ok ? 'success' : 'failure') : result.outcome.kind === 'completed' && result.outcome.conclusion === 'success' ? 'success' : 'failure' });
     message = resultMessage(result);
@@ -394,7 +394,7 @@ async function handleMediaButton(interaction: ButtonInteraction, store: PendingS
 export interface InteractionDeps {
   /** Tests pass a fake, so /update never reaches GitHub. */
   runUpdate?: typeof runUpdate;
-  /** Tests pass a fake, so /lab never reaches lab-agent. */
+  /** Tests pass a fake, so /lab never reaches Pulse. */
   askLab?: typeof askLab;
   /** Tests pass a fake desk; production reads the one main.ts started. */
   desk?: () => MergeDesk | null;

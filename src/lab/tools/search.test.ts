@@ -20,7 +20,7 @@ describe('search_knowledge', () => {
   });
 
   it('fails loudly on 401, 502, a bad body and an unreachable host', async () => {
-    await expect(tool(async () => reply({}, 401)).run({ query: 'abc' })).rejects.toThrow('refused the lab-agent token');
+    await expect(tool(async () => reply({}, 401)).run({ query: 'abc' })).rejects.toThrow('refused the Pulse token');
     await expect(tool(async () => reply({}, 502)).run({ query: 'abc' })).rejects.toThrow('embedding lane');
     await expect(tool(async () => reply({ nope: 1 })).run({ query: 'abc' })).rejects.toThrow('no hits field');
     await expect(tool(async () => { throw new Error('ECONNREFUSED'); }).run({ query: 'abc' })).rejects.toThrow('unreachable');

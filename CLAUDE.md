@@ -1,4 +1,4 @@
-# pete-bot (agent context)
+# Reflex (agent context)
 
 The Discord surface and the merge desk for the PeteDio homelab. It also builds `lab-agent` and
 the lab MCP from the same tree. `README.md` covers the endpoints, the environment variables and

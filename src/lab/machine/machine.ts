@@ -1,5 +1,5 @@
 /**
- * The lab-agent state machine (design: "Lab-Agent harness, before and proposed", 2026-12-06).
+ * The Pulse state machine (design: "Lab-Agent harness, before and proposed", 2026-12-06).
  *
  *   plan (Qwen, no tools) -> validate (code) -> act (code runs read tools, no model)
  *     -> check (code) -> replan (cap 2) | report (Qwen, no tools)

@@ -56,7 +56,7 @@ describe('ollamaCaller', () => {
   });
   describe('through the llm gateway', () => {
     const G = { url: 'http://127.0.0.1:3100', token: 'g'.repeat(40) };
-    it('sends the request to /v1/chat as lab-agent and maps a tool call back', async () => {
+    it('sends the request to /v1/chat as Pulse and maps a tool call back', async () => {
       const f = mock(async () => reply({ ok: true, text: '', toolCalls: [{ function: { name: 'find_host', arguments: { query: '235' } } }], tokensIn: 50, tokensOut: 5 }));
       const res = await ollamaCaller('http://o', 8192, f as unknown as typeof fetch, G)(body);
       const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];

@@ -89,7 +89,7 @@ describe('actMedia', () => {
   });
   it.each<[string, () => ReturnType<typeof actMedia>, 'done' | 'not-configured' | 'failed']>([
     ['not configured', () => actMedia('movie', 1, { ...CFG, token: '' }, vi.fn() as never), 'not-configured'],
-    ['a 502', () => actMedia('movie', 1, CFG, (async () => new Response('{"ok":false,"error":"bazarr refused the lab-agent key (HTTP 401)"}', { status: 502 })) as never), 'failed'],
+    ['a 502', () => actMedia('movie', 1, CFG, (async () => new Response('{"ok":false,"error":"bazarr refused the Pulse key (HTTP 401)"}', { status: 502 })) as never), 'failed'],
     ['a 404 body', () => actMedia('movie', 1, CFG, (async () => new Response('{"error":"not found"}', { status: 404 })) as never), 'failed'],
     ['an ok without a message', () => actMedia('movie', 1, CFG, (async () => new Response('{"ok":true}', { status: 200 })) as never), 'failed'],
     ['unreachable', () => actMedia('movie', 1, CFG, (async () => { throw new Error('ECONNREFUSED'); }) as never), 'failed'],
@@ -99,14 +99,14 @@ describe('actMedia', () => {
 });
 
 describe('runProposal', () => {
-  it('runs a subtitle search through lab-agent and names the title', async () => {
+  it('runs a subtitle search through Pulse and names the title', async () => {
     const act = vi.fn().mockResolvedValue({ kind: 'done', message: 'accepted' });
     const r = await runProposal(subs, { act, media: CFG });
     expect(act).toHaveBeenCalledWith('series', 12, CFG);
     expect(r).toEqual({ kind: 'text', ok: true, text: 'Survivor: accepted' });
   });
   it('says a failed search did not run', async () => {
-    const r = await runProposal(subs, { act: vi.fn().mockResolvedValue({ kind: 'failed', reason: 'lab-agent unreachable (x)' }), media: CFG });
+    const r = await runProposal(subs, { act: vi.fn().mockResolvedValue({ kind: 'failed', reason: 'Pulse unreachable (x)' }), media: CFG });
     expect(r).toMatchObject({ kind: 'text', ok: false });
     expect((r as { text: string }).text).toContain('did not run');
   });
@@ -270,7 +270,7 @@ describe('download proposals and clarification cards', () => {
     expect(parseButton('media:pick:0123456789abcdef:2')).toEqual({ verb: 'ok', id: '0123456789abcdef', pick: 2 });
     expect(parseButton('media:pick:0123456789abcdef:4')).toBeNull();
   });
-  it('runs a confirmed download through lab-agent and says a failure', async () => {
+  it('runs a confirmed download through Pulse and says a failure', async () => {
     const { runProposal } = await import('./actions.js');
     const media = { url: 'http://x', token: 't', timeoutMs: 1000 };
     const ok = await runProposal({ action: 'download', kind: 'series', title: 'Yellowjackets', season: 3, label: 'l', confirm: true }, { media, download: async (t, s) => ({ kind: 'done', message: `searched ${t} ${s}` }) });

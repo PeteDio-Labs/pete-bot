@@ -2,7 +2,7 @@
  * The key manager's GitHub client (dashboard Secrets screen). It starts petedio-iac's keys.yml and reads the run back.
  *
  * ⚠ THIS PROCESS NEVER SEES A KEY. keys.yml runs on the lab runner, writes to Vault and Cloudflare after Pedro's
- * lab-write tap, and prints names, owners and dates only. pete-bot learns a run's state and, for `list`, that log.
+ * lab-write tap, and prints names, owners and dates only. Reflex learns a run's state and, for `list`, that log.
  *
  * ⚠ A GITHUB TOKEN CANNOT BE LIMITED TO ONE WORKFLOW. So the workflow name is fixed here, the actions are a closed
  * list, and a name must match the agent-name pattern. Every write still waits on the lab-write tap.

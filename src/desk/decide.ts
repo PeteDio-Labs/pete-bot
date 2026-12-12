@@ -64,7 +64,7 @@ export const QWEN_MAX_TRIES = 3;
 /** `clean` is the only verdict that lets a PR through. Every other value holds it. */
 export type QwenVerdict = 'clean' | 'block' | 'unreadable' | 'too-large';
 
-/** How long a `running` Qwen pass counts before the desk assumes pete-bot restarted and runs it again. */
+/** How long a `running` Qwen pass counts before the desk assumes Reflex restarted and runs it again. */
 export const QWEN_STALE_MS = 10 * 60_000;
 
 /** The Codex-out fallback (PET-751). Absent or `enabled: false` keeps the Codex-only gate. */

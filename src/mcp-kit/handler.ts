@@ -5,7 +5,7 @@
  * answer. No session id, no event stream. The methods are `initialize`, `ping`, `tools/list`
  * and `tools/call`; a notification gets 202 and no body.
  *
- * It follows the lab MCP's handler (pete-bot `src/lab/mcp.ts`) and adds three rules:
+ * It follows the lab MCP's handler (Reflex `src/lab/mcp.ts`) and adds three rules:
  *
  * - TIERS. `exposeTiers` (default `['read']`) names the tiers this server lists and runs. A
  *   tool in another tier is an unknown tool. `readOnlyHint` comes from the tier, never from

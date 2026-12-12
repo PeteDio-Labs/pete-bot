@@ -1,4 +1,4 @@
-// Command definitions. Three: /status, which reports what pete-bot is holding, /update,
+// Command definitions. Three: /status, which reports what Reflex is holding, /update,
 // which starts a media update through GitHub Actions (PET-395), and /lab, which asks the
 // lab-map agent (PET-669). /report sends a scheduled report now (PET-701).
 //

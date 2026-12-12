@@ -43,7 +43,7 @@ export interface DashboardDeps {
   llm?: (now: Date) => Promise<Record<string, unknown> | null>;
   /** What the sampler recorded. Absent, the feed has no `history` or `triage`. */
   ledger?: Ledger;
-  /** The staging clock (lab-agent). Absent, the feed carries no staging section. */
+  /** The staging clock (Pulse). Absent, the feed carries no staging section. */
   staging?: (now: Date) => Promise<Record<string, unknown>>;
   /** The key manager's routes (Secrets screen). Absent, /api/keys answers 404. */
   keys?: KeysRouteDeps;

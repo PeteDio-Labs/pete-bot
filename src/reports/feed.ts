@@ -1,5 +1,5 @@
 /**
- * GET /api/dashboard: the SPA's feed, built from what pete-bot holds. It is the local twin of the
+ * GET /api/dashboard: the SPA's feed, built from what Reflex holds. It is the local twin of the
  * AWS feed and has the same shape, so the SPA cannot tell them apart.
  *
  * ⚠ A SECTION THIS BUILDER CANNOT READ IS LEFT OUT, NEVER FILLED WITH ZEROS. The SPA names a
@@ -52,11 +52,11 @@ export interface FeedInput {
   services?: unknown[];
   /** Public sites with an address reading. Absent, the SPA shows no sites. */
   sites?: unknown[];
-  /** The last key list pete-bot read (names, owners, dates), or null when none was read. */
+  /** The last key list Reflex read (names, owners, dates), or null when none was read. */
   keys?: KeysSnapshot | null;
-  /** The staging box's 24-hour clock from lab-agent. Absent, the feed carries no staging section. */
+  /** The staging box's 24-hour clock from Pulse. Absent, the feed carries no staging section. */
   staging?: Record<string, unknown> | null;
-  /** The newest backup copy per guest from lab-agent. Null when it was not read, and then the feed carries no `backups`. */
+  /** The newest backup copy per guest from Pulse. Null when it was not read, and then the feed carries no `backups`. */
   backups?: Record<string, unknown> | null;
   /** The model call table from llm-gateway. Null when it was not read, and then the feed carries no `llm`. */
   llm?: Record<string, unknown> | null;

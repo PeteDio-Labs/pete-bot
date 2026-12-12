@@ -11,7 +11,7 @@
  * limit, was cut at max_tokens, or came back empty is marked `incomplete`, never passed off
  * as a complete answer.
  *
- * ⚠ THE DEADLINE MUST BEAT THE CALLER'S. pete-bot gives up on /lab after LAB_TIMEOUT_MS
+ * ⚠ THE DEADLINE MUST BEAT THE CALLER'S. Reflex gives up on /lab after LAB_TIMEOUT_MS
  * (120 s). A loop still running after that spends Ollama's one GPU lane on an answer nobody reads
  * and holds the one-question slot, so the server passes ASK_DEADLINE_MS (80 s) and the
  * request's own abort signal, and each model call gets only the time left. Tool reads run
@@ -37,7 +37,7 @@ const MAX_ERROR_CHARS = 300;
 const RAW_TOOL_CALL = /<tool_call>/i;
 export const MAX_TOKENS = 1024;
 // The deadline is checked between turns, and one turn's reads can take about 30 s more
-// (each tool has its own timeout), so it sits well inside pete-bot's 120 s wait.
+// (each tool has its own timeout), so it sits well inside Reflex's 120 s wait.
 export const ASK_DEADLINE_MS = 80_000;
 
 export const SYSTEM_PROMPT = `You answer questions about Pedro's homelab: where a service runs, whether it is up, what changed, and which PET work item touched it.
@@ -115,7 +115,7 @@ export interface AskResult {
   toolCalls: Array<{ name: string; ok: boolean }>;
   /** The error text of each failed tool call, so the journal says why a read failed. */
   toolErrors?: Array<{ name: string; error: string }>;
-  /** Changes the model proposed. None has run: pete-bot shows a Confirm button for each. */
+  /** Changes the model proposed. None has run: Reflex shows a Confirm button for each. */
   proposals: Proposal[];
   /** Set when the answer hit a limit, was cut, or came back empty: it is not a full answer. */
   incomplete: boolean;

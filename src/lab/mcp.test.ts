@@ -311,7 +311,7 @@ describe('the MCP door', () => {
 });
 
 describe('check_merge_desk', () => {
-  it("returns the desk's state from pete-bot's /health", async () => {
+  it("returns the desk's state from Reflex's /health", async () => {
     const tool = deskStatusTool({
       healthUrl: 'http://127.0.0.1:3015/health',
       fetch: (async () => json({ ok: true, uptimeSeconds: 60, desk: { state: 'running', mode: 'on', lastPollPrs: 4 } })) as unknown as typeof fetch,
@@ -329,7 +329,7 @@ describe('check_merge_desk', () => {
     expect(data(await callTool(tool, {})).data).toEqual({ desk: { state: 'running' }, peteBotUptimeSec: 1, weekly: { state: 'running', backup } });
   });
 
-  it('reports pete-bot down or a health answer with no desk as an error', async () => {
+  it('reports Reflex down or a health answer with no desk as an error', async () => {
     const down = deskStatusTool({ healthUrl: 'http://x/health', fetch: (() => Promise.reject(new TypeError('ECONNREFUSED'))) as unknown as typeof fetch });
     expect(error(await callTool(down, {}))).toContain('unreachable (ECONNREFUSED)');
     const nodesk = deskStatusTool({ healthUrl: 'http://x/health', fetch: (async () => json({ ok: true })) as unknown as typeof fetch });

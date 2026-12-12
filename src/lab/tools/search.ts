@@ -59,7 +59,7 @@ export function searchLabTool(cfg: SearchConfig): LabTool {
         cfg.timeoutMs ?? 10_000,
         'petedio-search',
       );
-      if (res.status === 401 || res.status === 403) throw new LabToolError(`petedio-search refused the lab-agent token (HTTP ${res.status})`);
+      if (res.status === 401 || res.status === 403) throw new LabToolError(`petedio-search refused the Pulse token (HTTP ${res.status})`);
       if (res.status === 502) throw new LabToolError('petedio-search answered 502: the embedding lane did not answer');
       if (!res.ok) throw new LabToolError(`petedio-search answered HTTP ${res.status}`);
       let body: { hits?: Hit[] };

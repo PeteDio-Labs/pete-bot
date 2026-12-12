@@ -1,10 +1,10 @@
 /**
- * pete-bot's client for the media assistant (PET-869). A DM from the owner goes to
- * lab-agent's POST /v1/media/ask with the ask bearer, plus the last few turns, and the
+ * Reflex's client for the media assistant (PET-869). A DM from the owner goes to
+ * Pulse's POST /v1/media/ask with the ask bearer, plus the last few turns, and the
  * answer comes back as text.
  *
- * ⚠ ONLY THE ASK BEARER CROSSES, as with /lab. lab-agent holds the tracerr, Bazarr and
- * Plex credentials; pete-bot sends a question and its history and nothing else.
+ * ⚠ ONLY THE ASK BEARER CROSSES, as with /lab. Pulse holds the tracerr, Bazarr and
+ * Plex credentials; Reflex sends a question and its history and nothing else.
  */
 import type { Proposal } from '../lab/tools/propose.js';
 import { outboundRequestIdHeaders } from '../utils/requestId.js';
@@ -21,7 +21,7 @@ export interface MediaAnswer {
   proposals: Proposal[];
   /** The answer hit a limit, was cut, or came back empty. */
   incomplete: boolean;
-  /** Why each failed read failed, as lab-agent logged it. */
+  /** Why each failed read failed, as Pulse logged it. */
   toolErrors?: Array<{ name: string; error: string }>;
 }
 
@@ -50,21 +50,21 @@ export async function askMedia(
     });
   } catch (err) {
     const e = err as Error;
-    const why = e?.name === 'TimeoutError' ? `no answer within ${Math.round(cfg.timeoutMs / 1000)}s` : `lab-agent unreachable (${e?.message ?? e})`;
+    const why = e?.name === 'TimeoutError' ? `no answer within ${Math.round(cfg.timeoutMs / 1000)}s` : `Pulse unreachable (${e?.message ?? e})`;
     return { kind: 'failed', reason: why };
   }
   let body: unknown;
   try {
     body = await res.json();
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (!res.ok) {
     const error = (body as { error?: unknown })?.error;
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof error === 'string' ? error : 'no reason given'}` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof error === 'string' ? error : 'no reason given'}` };
   }
   const a = body as Partial<MediaAnswer>;
-  if (typeof a.answer !== 'string') return { kind: 'failed', reason: 'lab-agent answered without an answer field' };
+  if (typeof a.answer !== 'string') return { kind: 'failed', reason: 'Pulse answered without an answer field' };
   return {
     kind: 'answer',
     result: {
@@ -123,7 +123,7 @@ export function parseProposals(raw: unknown): Proposal[] {
 
 export type ActOutcome = { kind: 'done'; message: string } | { kind: 'not-configured' } | { kind: 'failed'; reason: string };
 
-/** Asks lab-agent to run the one confirmed write it holds, a Bazarr subtitle search. */
+/** Asks Pulse to run the one confirmed write it holds, a Bazarr subtitle search. */
 export async function actMedia(
   kind: 'series' | 'movie',
   id: number,
@@ -140,19 +140,19 @@ export async function actMedia(
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {
-    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+    return { kind: 'failed', reason: `Pulse unreachable (${(err as Error)?.message ?? err})` };
   }
   let body: { ok?: unknown; message?: unknown; error?: unknown };
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
-/** Asks lab-agent to run the confirmed download search for one title, optionally one season. */
+/** Asks Pulse to run the confirmed download search for one title, optionally one season. */
 export async function actDownload(
   title: string,
   season: number | undefined,
@@ -170,19 +170,19 @@ export async function actDownload(
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {
-    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+    return { kind: 'failed', reason: `Pulse unreachable (${(err as Error)?.message ?? err})` };
   }
   let body: { ok?: unknown; message?: unknown; error?: unknown };
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
-/** Asks lab-agent to replace one movie's file after a Confirm tap. */
+/** Asks Pulse to replace one movie's file after a Confirm tap. */
 export async function actReplace(
   title: string,
   target: { fileId: number; grabId: number; year?: number },
@@ -199,19 +199,19 @@ export async function actReplace(
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {
-    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+    return { kind: 'failed', reason: `Pulse unreachable (${(err as Error)?.message ?? err})` };
   }
   let body: { ok?: unknown; message?: unknown; error?: unknown };
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
-/** Asks lab-agent to grab one held release after a Confirm tap. */
+/** Asks Pulse to grab one held release after a Confirm tap. */
 export async function actGrabRelease(
   title: string,
   target: { guid: string; indexerId: number },
@@ -228,19 +228,19 @@ export async function actGrabRelease(
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {
-    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+    return { kind: 'failed', reason: `Pulse unreachable (${(err as Error)?.message ?? err})` };
   }
   let body: { ok?: unknown; message?: unknown; error?: unknown };
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
-/** Asks lab-agent to blocklist the failing downloads of one title after a Confirm tap. */
+/** Asks Pulse to blocklist the failing downloads of one title after a Confirm tap. */
 export async function actBlocklist(
   title: string,
   target: { queueIds: number[] },
@@ -257,19 +257,19 @@ export async function actBlocklist(
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {
-    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+    return { kind: 'failed', reason: `Pulse unreachable (${(err as Error)?.message ?? err})` };
   }
   let body: { ok?: unknown; message?: unknown; error?: unknown };
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
-/** Asks lab-agent to scan one Plex library section after a Confirm tap. */
+/** Asks Pulse to scan one Plex library section after a Confirm tap. */
 export async function actPlexRefresh(section: 'Movies' | 'TV Shows', cfg: MediaClientConfig, fetchImpl: typeof fetch = fetch): Promise<ActOutcome> {
   if (!cfg.token) return { kind: 'not-configured' };
   let res: Response;
@@ -281,19 +281,19 @@ export async function actPlexRefresh(section: 'Movies' | 'TV Shows', cfg: MediaC
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {
-    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+    return { kind: 'failed', reason: `Pulse unreachable (${(err as Error)?.message ?? err})` };
   }
   let body: { ok?: unknown; message?: unknown; error?: unknown };
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
-/** Asks lab-agent to start seerr's availability sync after a Confirm tap. */
+/** Asks Pulse to start seerr's availability sync after a Confirm tap. */
 export async function actSeerrSync(cfg: MediaClientConfig, fetchImpl: typeof fetch = fetch): Promise<ActOutcome> {
   if (!cfg.token) return { kind: 'not-configured' };
   let res: Response;
@@ -305,14 +305,14 @@ export async function actSeerrSync(cfg: MediaClientConfig, fetchImpl: typeof fet
       signal: AbortSignal.timeout(cfg.timeoutMs),
     });
   } catch (err) {
-    return { kind: 'failed', reason: `lab-agent unreachable (${(err as Error)?.message ?? err})` };
+    return { kind: 'failed', reason: `Pulse unreachable (${(err as Error)?.message ?? err})` };
   }
   let body: { ok?: unknown; message?: unknown; error?: unknown };
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }

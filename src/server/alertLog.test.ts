@@ -112,7 +112,7 @@ describe('get_alert reads', () => {
 });
 
 describe('file mode', () => {
-  it('creates the log group-readable so lab-agent can read it', async () => {
+  it('creates the log group-readable so Pulse can read it', async () => {
     const { statSync } = await import('node:fs');
     const path = tmpLog();
     config.alerts.logPath = path;

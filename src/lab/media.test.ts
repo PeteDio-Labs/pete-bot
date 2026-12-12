@@ -1,5 +1,5 @@
 /**
- * The media assistant's lab-agent side (PET-869): the tracerr tools, the history the loop
+ * The media assistant's Pulse side (PET-869): the tracerr tools, the history the loop
  * carries, and POST /v1/media/ask.
  */
 import { describe, expect, it, vi } from 'bun:test';
@@ -63,7 +63,7 @@ describe('tracerr tools', () => {
   });
 
   it.each([
-    ['401', json({ ok: false }, 401), 'refused the lab-agent token'],
+    ['401', json({ ok: false }, 401), 'refused the Pulse token'],
     ['404', json({ ok: false }, 404), 'tool list has drifted'],
     ['500', json({ ok: false }, 500), 'HTTP 500'],
     ['a 502 with an error body', json({ ok: false, error: 'sonarr not answering' }, 502), 'sonarr not answering'],

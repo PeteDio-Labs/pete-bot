@@ -1,5 +1,5 @@
 /**
- * The lab-agent state machine (plan, validate, act, check, report). Written before the code.
+ * The Pulse state machine (plan, validate, act, check, report). Written before the code.
  * The model is a script: each call returns the next canned reply and records its request body.
  */
 import { describe, expect, it } from 'bun:test';
@@ -144,7 +144,7 @@ describe('classifyError: review fixes', () => {
 describe('classifyError', () => {
   it('maps error text to a class and never returns the text', () => {
     expect(classifyError('tracerr answered HTTP 401 for http://192.168.50.237')).toBe('auth');
-    expect(classifyError('media-doctor refused the lab-agent token (HTTP 401)')).toBe('auth');
+    expect(classifyError('media-doctor refused the Pulse token (HTTP 401)')).toBe('auth');
     expect(classifyError('The operation timed out after 30000 ms')).toBe('timeout');
     expect(classifyError('connection refused 192.168.50.5:7878')).toBe('refused');
     expect(classifyError('something odd')).toBe('other');

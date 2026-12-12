@@ -1,7 +1,7 @@
 /**
- * lab-agent's HTTP surface (PET-669). It listens on 127.0.0.1 only.
+ * Pulse's HTTP surface (PET-669). It listens on 127.0.0.1 only.
  *
- *   POST /v1/ask   {"question": "..."} with the ask bearer. pete-bot's /lab command is the
+ *   POST /v1/ask   {"question": "..."} with the ask bearer. Reflex's /lab command is the
  *                  one caller. Answers {answer, turns, toolCalls, incomplete, usage}.
  *   GET  /health   one flag per dependency: model, proxmox, vault clone, kuma. HTTP 503
  *                  unless every flag is up, so the deploy's assertion can fail on it.
@@ -9,7 +9,7 @@
  *                  The media assistant: the same loop over the media tools only. Absent
  *                  media tools, it answers 404, so an unconfigured host says so.
  *   POST /v1/media/act  {"kind": "series"|"movie", "id": 12} with the ask bearer (PET-869).
- *                  Runs the one write lab-agent holds, a Bazarr subtitle search, after the
+ *                  Runs the one write Pulse holds, a Bazarr subtitle search, after the
  *                  owner tapped Confirm in Discord. 404 without a Bazarr key.
  *   GET  /v1/backups  the newest backup copy per guest, read from Proxmox, with the ask bearer.
  *   GET  /v1/staging  the staging box's 24-hour clock state, with the ask bearer.

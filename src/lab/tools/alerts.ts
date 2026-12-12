@@ -1,13 +1,13 @@
 /**
- * get_alert: look up one pete-bot Discord message by the short ID it shows (AL-7K3F9). Kuma alerts
+ * get_alert: look up one Reflex Discord message by the short ID it shows (AL-7K3F9). Kuma alerts
  * carry it in the embed footer. Every other DM (/v1/notify, the reports, the merge desk) ends with a
  * small `ref AL-XXXXX` line, and its record has kind `notify`, `report` or `desk`.
  *
- * Read-only. It reads the append-only alert log that pete-bot writes on the same host; it
+ * Read-only. It reads the append-only alert log that Reflex writes on the same host; it
  * holds no credential and calls nothing. A missing log or an unknown ID is an error that says
  * what was read, never an empty answer that looks like "no such alert".
  *
- * The record holds the monitors, the probe's message (redacted by pete-bot), the request ID,
+ * The record holds the monitors, the probe's message (redacted by Reflex), the request ID,
  * and the time of each post or edit. Related logs and metrics around that time are the next step.
  */
 import { open } from 'node:fs/promises';
@@ -36,7 +36,7 @@ export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
   return {
     name: 'get_alert',
     description:
-      'Look up one pete-bot Discord message by the ID in its footer or its last `ref` line (AL-XXXXX): the kind (down, up, notify, report or desk), the sender or monitors, the probe message, the request ID and the time of each post or edit. ' +
+      'Look up one Reflex Discord message by the ID in its footer or its last `ref` line (AL-XXXXX): the kind (down, up, notify, report or desk), the sender or monitors, the probe message, the request ID and the time of each post or edit. ' +
       'The result says how many log lines it examined, so an unknown ID reads as not found, not as a quiet system.',
     input,
     async run({ id: raw }: z.infer<typeof input>) {
@@ -71,7 +71,7 @@ export function alertTool(logPath: string, loki?: LokiConfig): LabTool {
       const examined = `${total} log lines: ${notes.join('; ')}`;
       if (events.length === 0) throw new LabToolError(`no alert ${id} in ${examined}`);
       // Each event carries the request ID in scope when it was posted. The same ID sits on the
-      // journal lines pete-bot wrote then, so it is the key for the logs of that request in Loki.
+      // journal lines Reflex wrote then, so it is the key for the logs of that request in Loki.
       const requestIds = [...new Set(events.map((e) => (e as { requestId?: string }).requestId).filter((v): v is string => typeof v === 'string'))];
       const related = await relatedLogs(loki, events, requestIds);
       return {
@@ -155,7 +155,7 @@ async function startsOnLineBoundary(path: string, start: number): Promise<boolea
 
 /** Loki lines that carry the alert's request IDs, from just before its first event to just after its last. Never throws. */
 async function relatedLogs(loki: LokiConfig | undefined, events: unknown[], allIds: string[]): Promise<{ lines: unknown[]; note: string }> {
-  // The log is a file: only an ID shaped like pete-bot's own may reach a LogQL query.
+  // The log is a file: only an ID shaped like Reflex's own may reach a LogQL query.
   const requestIds = allIds.filter((r) => REQUEST_ID.test(r));
   if (!loki) return { lines: [], note: 'not queried (LAB_LOKI_URL is unset)' };
   if (requestIds.length === 0) return { lines: [], note: 'not queried (the alert has no request ID)' };

@@ -3,7 +3,7 @@
  * The lab-map agent's /lab loop (PET-669) and the lab MCP at pdlab.dev/mcp/lab (PET-667)
  * each build it once from their settings and call tools through callTool.
  *
- * It ships unused: nothing in the pete-bot process imports it.
+ * It ships unused: nothing in the Reflex process imports it.
  */
 import { GitClone } from './git.js';
 import { findHostTool, HostIndex, hostNoteTool } from './hosts.js';

@@ -2,7 +2,7 @@
  * Read access to one private repository through a GitHub App (PET-670).
  *
  * ⚠ NOT A DEPLOY KEY. PeteDio-Labs disables deploy keys for every repository it owns, so a
- * key GitHub would refuse is the failure this replaces. lab-agent holds the read-only
+ * key GitHub would refuse is the failure this replaces. Pulse holds the read-only
  * petedio-workspace-mirror App's key, as petedio-search does (PET-542).
  *
  * ⚠ EACH TOKEN READS ONE REPOSITORY. The installation reaches more than the vault, so every

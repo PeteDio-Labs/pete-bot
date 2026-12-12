@@ -76,7 +76,7 @@ export class PlaneClient {
       `Plane ${path}`,
     );
     if (res.status === 404 && allow404) return NOT_FOUND;
-    if (res.status === 401 || res.status === 403) throw new LabToolError(`Plane refused the lab-agent token for ${path} (HTTP ${res.status})`);
+    if (res.status === 401 || res.status === 403) throw new LabToolError(`Plane refused the Pulse token for ${path} (HTTP ${res.status})`);
     if (!res.ok) throw new LabToolError(`Plane ${path} answered HTTP ${res.status}`);
     try {
       return await res.json();

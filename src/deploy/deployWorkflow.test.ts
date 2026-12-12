@@ -127,7 +127,7 @@ describe('deploy.yml secret contract', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('lets a refusal on the lab-agent paths fail the deploy', () => {
+  it('lets a refusal on the Pulse paths fail the deploy', () => {
     for (const v of ['LAB_ASK', 'LAB_PVE_ID']) {
       expect(readOptional.has(v)).toBe(true);
       expect(allowsAbsentPath(fetchedBy.get(v)!)).toBe(true);
@@ -145,7 +145,7 @@ describe('deploy.yml secret contract', () => {
     expect(isTolerant(fetchedBy.get('PB_TOKEN')!)).toBe(false);
   });
 
-  // PET-518. pete-bot calls nothing on tracerr, and that secret path also holds tracerr's
+  // PET-518. Reflex calls nothing on tracerr, and that secret path also holds tracerr's
   // SSH key. A read of it here is a read the pete-bot-cd role no longer grants.
   // PET-724. The deploy connects to 237 with its own key, kept in kv/services/pete-bot. The
   // shared kv/iac/lxc-ssh key is root on every Terraform-built LXC, and the role no longer reads it.

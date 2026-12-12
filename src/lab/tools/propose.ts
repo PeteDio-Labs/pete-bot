@@ -2,7 +2,7 @@
  * request_action (PET-869): how the model asks for a change.
  *
  * ⚠ THIS TOOL CHANGES NOTHING. It validates a request and returns a proposal. The server
- * hands the proposal to pete-bot, which shows a Confirm button, and a tap by the owner runs
+ * hands the proposal to Reflex, which shows a Confirm button, and a tap by the owner runs
  * it. A model that is steered by a title, a torrent name or a tracker message can propose,
  * and it still cannot act.
  *

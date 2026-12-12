@@ -5,7 +5,7 @@
  * a tool. Only POST /v1/media/act reaches it, after you tapped Confirm in Discord.
  *
  * ⚠ BAZARR'S API NEEDS THE KEY FOR EVERY CALL (401 without it, MED-3), sent as X-API-KEY.
- * The key lives in lab-agent's env and never reaches pete-bot, the model or a log line.
+ * The key lives in Pulse's env and never reaches Reflex, the model or a log line.
  *
  * ⚠ THE WRITE IS ONE ACTION ON ONE ITEM. `search-missing` on a series id or `search-missing`
  * on a movie id asks the enabled providers for subtitles the item lacks. It deletes and
@@ -36,7 +36,7 @@ async function get(cfg: BazarrConfig, path: string): Promise<unknown> {
     cfg.timeoutMs ?? 15_000,
     'bazarr',
   );
-  if (res.status === 401 || res.status === 403) throw new LabToolError(`bazarr refused the lab-agent key (HTTP ${res.status})`);
+  if (res.status === 401 || res.status === 403) throw new LabToolError(`bazarr refused the Pulse key (HTTP ${res.status})`);
   if (!res.ok) throw new LabToolError(`bazarr answered HTTP ${res.status} for ${path.split('?')[0]}`);
   try {
     return await res.json();
@@ -178,7 +178,7 @@ export async function searchMissing(cfg: BazarrConfig, kind: BazarrKind, id: num
     cfg.timeoutMs ?? 15_000,
     'bazarr',
   );
-  if (res.status === 401 || res.status === 403) throw new LabToolError(`bazarr refused the lab-agent key (HTTP ${res.status})`);
+  if (res.status === 401 || res.status === 403) throw new LabToolError(`bazarr refused the Pulse key (HTTP ${res.status})`);
   // 204 is Bazarr's accepted answer: the search runs in its own task queue.
   if (res.status !== 204 && !res.ok) throw new LabToolError(`bazarr answered HTTP ${res.status} to the subtitle search`);
   return `Bazarr accepted the search (HTTP ${res.status}). It runs in Bazarr's task queue; new subtitles land beside the media and Bazarr refreshes Plex after each one.`;

@@ -1,5 +1,5 @@
 // Redaction shared by the alert log and the lab MCP's log tools. Lives in utils so the
-// lab-agent process imports it without pulling in pete-bot's config.
+// Pulse process imports it without pulling in Reflex's config.
 
 /**
  * Secret-shaped strings become [redacted] before a probe message is stored. This is a safety

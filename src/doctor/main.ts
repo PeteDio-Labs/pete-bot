@@ -1,4 +1,4 @@
-/** media-doctor process. `bun run build:doctor-binary`. Binds 127.0.0.1 only; lab-agent calls it. */
+/** media-doctor process. `bun run build:doctor-binary`. Binds 127.0.0.1 only; Pulse calls it. */
 import { createDoctorHandler } from './server.js';
 import { doctorTools } from './doctor.js';
 
