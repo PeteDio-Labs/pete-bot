@@ -350,7 +350,7 @@ describe('/lab in pete-bot', () => {
     const down = await askLab('q', cfg, (() => Promise.reject(new TypeError('connect ECONNREFUSED'))) as unknown as typeof fetch);
     expect(down).toEqual({ kind: 'failed', reason: 'Pulse unreachable (connect ECONNREFUSED)' });
     const busy = await askLab('q', cfg, (async () => new Response(JSON.stringify({ error: 'a question is already running' }), { status: 429 })) as unknown as typeof fetch);
-    expect(busy).toEqual({ kind: 'failed', reason: 'lab-agent answered HTTP 429: a question is already running' });
+    expect(busy).toEqual({ kind: 'failed', reason: 'Pulse answered HTTP 429: a question is already running' });
   });
 
   it('colours an answer with a failed read yellow and names the tools', () => {

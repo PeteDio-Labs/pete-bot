@@ -57,14 +57,14 @@ export async function askMedia(
   try {
     body = await res.json();
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (!res.ok) {
     const error = (body as { error?: unknown })?.error;
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof error === 'string' ? error : 'no reason given'}` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof error === 'string' ? error : 'no reason given'}` };
   }
   const a = body as Partial<MediaAnswer>;
-  if (typeof a.answer !== 'string') return { kind: 'failed', reason: 'lab-agent answered without an answer field' };
+  if (typeof a.answer !== 'string') return { kind: 'failed', reason: 'Pulse answered without an answer field' };
   return {
     kind: 'answer',
     result: {
@@ -146,10 +146,10 @@ export async function actMedia(
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
 /** Asks Pulse to run the confirmed download search for one title, optionally one season. */
@@ -176,10 +176,10 @@ export async function actDownload(
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
 /** Asks Pulse to replace one movie's file after a Confirm tap. */
@@ -205,10 +205,10 @@ export async function actReplace(
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
 /** Asks Pulse to grab one held release after a Confirm tap. */
@@ -234,10 +234,10 @@ export async function actGrabRelease(
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
 /** Asks Pulse to blocklist the failing downloads of one title after a Confirm tap. */
@@ -263,10 +263,10 @@ export async function actBlocklist(
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
 /** Asks Pulse to scan one Plex library section after a Confirm tap. */
@@ -287,10 +287,10 @@ export async function actPlexRefresh(section: 'Movies' | 'TV Shows', cfg: MediaC
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }
 
 /** Asks Pulse to start seerr's availability sync after a Confirm tap. */
@@ -311,8 +311,8 @@ export async function actSeerrSync(cfg: MediaClientConfig, fetchImpl: typeof fet
   try {
     body = (await res.json()) as typeof body;
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (res.ok && body.ok === true && typeof body.message === 'string') return { kind: 'done', message: body.message };
-  return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
+  return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof body.error === 'string' ? body.error : 'no reason given'}` };
 }

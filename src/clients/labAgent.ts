@@ -43,14 +43,14 @@ export async function askLab(question: string, cfg: LabClientConfig, fetchImpl: 
   try {
     body = await res.json();
   } catch {
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status} with a body that is not JSON` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status} with a body that is not JSON` };
   }
   if (!res.ok) {
     const error = (body as { error?: unknown })?.error;
-    return { kind: 'failed', reason: `lab-agent answered HTTP ${res.status}: ${typeof error === 'string' ? error : 'no reason given'}` };
+    return { kind: 'failed', reason: `Pulse answered HTTP ${res.status}: ${typeof error === 'string' ? error : 'no reason given'}` };
   }
   const answer = body as Partial<LabAnswer>;
-  if (typeof answer.answer !== 'string') return { kind: 'failed', reason: 'lab-agent answered without an answer field' };
+  if (typeof answer.answer !== 'string') return { kind: 'failed', reason: 'Pulse answered without an answer field' };
   return {
     kind: 'answer',
     result: {

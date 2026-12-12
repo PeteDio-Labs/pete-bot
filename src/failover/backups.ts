@@ -14,9 +14,9 @@ export async function readBackups(url: string, token: string, fetchFn: Fetch = f
   if (!token) return { ok: false, why: 'no token for Pulse is set' };
   try {
     const r = await fetchFn(`${url.replace(/\/$/, '')}/v1/backups`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!r.ok) return { ok: false, why: `lab-agent answered HTTP ${r.status}` };
+    if (!r.ok) return { ok: false, why: `Pulse answered HTTP ${r.status}` };
     const body = (await r.json()) as { checkedAt?: unknown; guests?: unknown };
-    if (typeof body?.checkedAt !== 'string' || !Array.isArray(body.guests)) return { ok: false, why: 'lab-agent answered with a body the feed could not read' };
+    if (typeof body?.checkedAt !== 'string' || !Array.isArray(body.guests)) return { ok: false, why: 'Pulse answered with a body the feed could not read' };
     return { ok: true, report: body as Record<string, unknown> };
   } catch (err) {
     return { ok: false, why: `lab-agent did not answer (${err instanceof Error ? err.name : 'error'})` };
