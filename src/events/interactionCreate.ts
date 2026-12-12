@@ -72,7 +72,7 @@ async function handleStatus(interaction: ChatInputCommandInteraction): Promise<v
     embeds: [
       new EmbedBuilder()
         .setColor(updates ? COLOR_OK : COLOR_WARN)
-        .setTitle('pete-bot status')
+        .setTitle('Reflex status')
         .setDescription(lines.join('\n')),
     ],
   });
