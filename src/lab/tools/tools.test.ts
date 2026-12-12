@@ -560,7 +560,7 @@ describe('get_plane_item and list_plane_projects', () => {
 
   it('fails the call when the token is refused, never reporting items as missing', async () => {
     const denied = tool({ [P]: () => new Response('no', { status: 401 }) });
-    expect(error(await callTool(denied, { keys: ['PET-672'] }))).toContain('refused the lab-agent token');
+    expect(error(await callTool(denied, { keys: ['PET-672'] }))).toContain('refused the Pulse token');
     const mid = tool({ [P]: projects, [S]: states, '/work-items/PET-672/': () => new Response('x', { status: 502 }) });
     expect(error(await callTool(mid, { keys: ['PET-672'] }))).toContain('HTTP 502');
   });

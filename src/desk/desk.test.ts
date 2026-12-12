@@ -489,7 +489,7 @@ describe('review fixes (Codex round 1)', () => {
     store.update(REPO, 5, { queuedSha: HEAD, queueRunning: true, queueTries: 3 });
     const desk = makeDesk({}, store);
     await desk.recoverOrphans();
-    expect(gh.comments[0]).toContain('pete-bot restarted while it ran');
+    expect(gh.comments[0]).toContain('Reflex restarted while it ran');
     const again = dms[0]!.buttons![0]!.customId;
     expect(parseButtonId(again)?.action).toBe('again');
     await desk.poll();
@@ -558,7 +558,7 @@ describe('review fixes (Codex round 2)', () => {
     expect(gh.comments).toEqual([]);
     // So a restart now reports the newer head's job instead of waiting on it forever.
     await makeDesk({}, store).recoverOrphans();
-    expect(gh.comments[0]).toContain('`ccccccc` failed (pete-bot restarted while it ran)');
+    expect(gh.comments[0]).toContain('`ccccccc` failed (Reflex restarted while it ran)');
   });
 
   it('calls a re-review that posts nothing a failure, even with an old verdict on the head', async () => {

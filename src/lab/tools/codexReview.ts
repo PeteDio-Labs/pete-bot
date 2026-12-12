@@ -3,7 +3,7 @@
  * opinion. The lab MCP serves them. The /lab model loop and the media assistant do not.
  *
  * ⚠ request_codex_review CHANGES SOMETHING: it starts a Codex run on codex-248, which spends
- * Codex quota and posts a review on the PR. It holds no key to 248. It asks pete-bot's
+ * Codex quota and posts a review on the PR. It holds no key to 248. It asks Reflex's
  * /v1/codex-review, which owns the desk's Codex queue and refuses any repository that is not
  * on the desk's list.
  *
@@ -50,7 +50,7 @@ async function call(cfg: CodexReviewConfig, method: 'GET' | 'POST', repoName: st
   } catch {
     throw new LabToolError(`pete-bot answered HTTP ${res.status} with a body that is not JSON`);
   }
-  if (res.status === 401) throw new LabToolError('pete-bot refused the lab-agent Codex token (HTTP 401)');
+  if (res.status === 401) throw new LabToolError('pete-bot refused the Pulse Codex token (HTTP 401)');
   if (res.status === 503) throw new LabToolError('the merge desk is off, so there is no Codex queue to use');
   if (res.status === 403) throw new LabToolError(`refused: ${String(body.detail ?? 'not allowed')}`);
   if (!res.ok) throw new LabToolError(`pete-bot answered HTTP ${res.status}: ${String(body.detail ?? body.error ?? '').slice(0, 200)}`);

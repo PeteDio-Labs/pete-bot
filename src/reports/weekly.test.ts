@@ -130,7 +130,7 @@ describe('groupPrs and summaryPrompt', () => {
 describe('lintSummary', () => {
   const prs = [{ repo: 'pete-bot', number: 1, title: 'PET-860 add lab_overview', url: '', author: 'x', mergedAt: '', petKeys: [] }];
   it('passes a grounded two-sentence summary', () => {
-    expect(lintSummary('The week added lab_overview in pete-bot (PET-860). It was small.', prs)).toEqual([]);
+    expect(lintSummary('The week added lab_overview in Reflex (PET-860). It was small.', prs)).toEqual([]);
   });
   it('flags an invented PET key or repo, markdown and a wrong length', () => {
     const flags = lintSummary('- Shipped PET-999 in petedio-iac', prs).join('|');

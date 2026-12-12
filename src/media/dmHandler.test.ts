@@ -55,11 +55,11 @@ describe('failures are said', () => {
     expect(describeOutcome({ kind: 'not-configured' })).toContain('not configured');
   });
   it('says why it failed, and keeps no history of it', async () => {
-    const ask = vi.fn().mockResolvedValueOnce({ kind: 'failed', reason: 'lab-agent unreachable (ECONNREFUSED)' }).mockResolvedValueOnce(answer('ok'));
+    const ask = vi.fn().mockResolvedValueOnce({ kind: 'failed', reason: 'Pulse unreachable (ECONNREFUSED)' }).mockResolvedValueOnce(answer('ok'));
     const h = createDmHandler({ ownerUserId: OWNER, ask }, CFG);
     const a = msg();
     await h(a.message);
-    expect(a.reply.mock.calls[0]![0]).toContain('No answer: lab-agent unreachable');
+    expect(a.reply.mock.calls[0]![0]).toContain('No answer: Pulse unreachable');
     await h(msg().message);
     expect(ask.mock.calls[1]![1]).toEqual([]);
   });

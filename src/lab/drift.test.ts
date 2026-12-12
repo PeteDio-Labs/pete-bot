@@ -219,7 +219,7 @@ describe('runDriftCheck', () => {
     expect(logs[3]).toMatchObject({ msg: 'drift check', delivered: false });
   });
 
-  it('delivers on a retry after pete-bot restarts, and sends one DM', async () => {
+  it('delivers on a retry after Reflex restarts, and sends one DM', async () => {
     const sent: string[] = [];
     const logs: Array<Record<string, unknown>> = [];
     const d = deps(async () => ({ ...clean, guests: [...clean.guests, guest(240, 'newbox')] }), sent, logs);

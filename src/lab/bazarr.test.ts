@@ -86,7 +86,7 @@ describe('find_subtitles', () => {
   });
   it('fails on a 401 and a body with no data list, never an empty result', async () => {
     const a = await callTool(bazarrFindTool({ ...CFG, fetch: router({ '/api/series': () => json({}, 401) }) as never }), { title: 'dexter' });
-    expect(!a.ok && a.error).toContain('refused the lab-agent key');
+    expect(!a.ok && a.error).toContain('refused the Pulse key');
     const b = await callTool(bazarrFindTool({ ...CFG, fetch: router({ '/api/series': () => json({ nope: 1 }) }) as never }), { title: 'dexter' });
     expect(!b.ok && b.error).toContain('no data list');
   });
@@ -240,9 +240,9 @@ describe('POST /v1/media/act', () => {
   });
   it('answers 502 with the reason when Bazarr refuses, and never an internal message', async () => {
     const { LabToolError } = await import('./tools/index.js');
-    const res = await make(async () => { throw new LabToolError('bazarr refused the lab-agent key (HTTP 401)'); })(post({ kind: 'series', id: 1 }));
+    const res = await make(async () => { throw new LabToolError('bazarr refused the Pulse key (HTTP 401)'); })(post({ kind: 'series', id: 1 }));
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ ok: false, error: 'bazarr refused the lab-agent key (HTTP 401)' });
+    expect(await res.json()).toEqual({ ok: false, error: 'bazarr refused the Pulse key (HTTP 401)' });
     const res2 = await make(async () => { throw new TypeError('secret path /etc/x'); })(post({ kind: 'series', id: 1 }));
     expect(JSON.stringify(await res2.json())).not.toContain('/etc/x');
   });

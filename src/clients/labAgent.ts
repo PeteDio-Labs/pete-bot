@@ -1,9 +1,9 @@
 /**
- * pete-bot's client for lab-agent (PET-669). /lab posts the question to lab-agent's
+ * Reflex's client for Pulse (PET-669). /lab posts the question to Pulse's
  * /v1/ask on 127.0.0.1 with the ask bearer and relays what comes back.
  *
- * ⚠ ONLY THE ASK BEARER CROSSES. lab-agent holds its own read credentials and its own
- * model access; pete-bot sends a question and nothing else.
+ * ⚠ ONLY THE ASK BEARER CROSSES. Pulse holds its own read credentials and its own
+ * model access; Reflex sends a question and nothing else.
  */
 
 import { outboundRequestIdHeaders } from '../utils/requestId.js';
@@ -36,7 +36,7 @@ export async function askLab(question: string, cfg: LabClientConfig, fetchImpl: 
     });
   } catch (err) {
     const e = err as Error;
-    const why = e?.name === 'TimeoutError' ? `no answer within ${Math.round(cfg.timeoutMs / 1000)}s` : `lab-agent unreachable (${e?.message ?? e})`;
+    const why = e?.name === 'TimeoutError' ? `no answer within ${Math.round(cfg.timeoutMs / 1000)}s` : `Pulse unreachable (${e?.message ?? e})`;
     return { kind: 'failed', reason: why };
   }
   let body: unknown;

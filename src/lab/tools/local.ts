@@ -1,7 +1,7 @@
 /**
  * check_merge_desk and check_services: what is running on 237 itself (PET-667).
  *
- * Both read only this host. check_merge_desk asks pete-bot's public /health, which carries the
+ * Both read only this host. check_merge_desk asks Reflex's public /health, which carries the
  * merge desk's mode and its last poll; check_services runs `systemctl show` for a fixed list
  * of units. Neither takes a free-form name: the unit is chosen from a list, so a caller can't
  * read an arbitrary unit or pass an option to systemctl.
@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { fetchWithTimeout, LabToolError, type LabTool } from './types.js';
 
 export interface DeskConfig {
-  /** pete-bot's health URL, such as http://127.0.0.1:3015/health */
+  /** Reflex's health URL, such as http://127.0.0.1:3015/health */
   healthUrl: string;
   fetch?: typeof fetch;
 }
@@ -21,7 +21,7 @@ export function deskStatusTool(cfg: DeskConfig): LabTool {
     name: 'check_merge_desk',
     aliases: ['desk_status'],
     description:
-      "The merge desk's state from pete-bot's /health: its mode, the repos it watches, when it last polled, how many " +
+      "The merge desk's state from Reflex's /health: its mode, the repos it watches, when it last polled, how many " +
       'PRs that poll read, any poll error, and how many PRs it has merged. It also returns the weekly reports runner state and ' +
       'its report backup state (weekly.state, weekly.backup), and nothing else from the weekly block.',
     input,

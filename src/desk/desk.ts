@@ -1,7 +1,7 @@
 /**
  * The merge desk (PET-645): queue Codex, merge tiers 0 and 1, and comment on the rest.
  *
- * WHY IT POLLS. pete-bot runs on the LAN with no inbound route, and a webhook would need
+ * WHY IT POLLS. Reflex runs on the LAN with no inbound route, and a webhook would need
  * one. A Codex review takes minutes, so a poll every three minutes costs nothing a
  * webhook would save. Each poll reads every open PR in DESK_REPOS and decides each one
  * from facts (src/desk/decide.ts).
@@ -238,7 +238,7 @@ export class MergeDesk {
       }
       store.update(repo, n, { queueRunning: false });
       log.warn(`merge desk: the Codex queue for ${repo}#${n} at ${short(memory.queuedSha)} was running when pete-bot stopped`);
-      await this.reportQueueFailure(repo, n, memory.queuedSha, 'pete-bot restarted while it ran', '').catch((err) =>
+      await this.reportQueueFailure(repo, n, memory.queuedSha, 'Reflex restarted while it ran', '').catch((err) =>
         log.error(`merge desk: reporting the interrupted queue for ${repo}#${n}: ${String(err)}`),
       );
     }

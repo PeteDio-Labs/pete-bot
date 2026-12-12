@@ -1,6 +1,6 @@
 /**
- * lab-agent (PET-669): settings, the agent loop against a stubbed model, the HTTP surface,
- * and pete-bot's client and embed for /lab.
+ * Pulse (PET-669): settings, the agent loop against a stubbed model, the HTTP surface,
+ * and Reflex's client and embed for /lab.
  */
 import { describe, expect, it } from 'bun:test';
 import { z } from 'zod';
@@ -346,9 +346,9 @@ describe('/lab in pete-bot', () => {
     expect(partial.kind === 'answer' && partial.result.usage).toEqual({ input: 3, output: 0, cacheRead: 0 });
   });
 
-  it('turns an unreachable lab-agent or an error status into a failure with its reason', async () => {
+  it('turns an unreachable Pulse or an error status into a failure with its reason', async () => {
     const down = await askLab('q', cfg, (() => Promise.reject(new TypeError('connect ECONNREFUSED'))) as unknown as typeof fetch);
-    expect(down).toEqual({ kind: 'failed', reason: 'lab-agent unreachable (connect ECONNREFUSED)' });
+    expect(down).toEqual({ kind: 'failed', reason: 'Pulse unreachable (connect ECONNREFUSED)' });
     const busy = await askLab('q', cfg, (async () => new Response(JSON.stringify({ error: 'a question is already running' }), { status: 429 })) as unknown as typeof fetch);
     expect(busy).toEqual({ kind: 'failed', reason: 'lab-agent answered HTTP 429: a question is already running' });
   });

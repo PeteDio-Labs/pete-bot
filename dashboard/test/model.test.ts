@@ -639,7 +639,7 @@ describe('staging clock', () => {
     expect(html).not.toContain('Staging is down');
   });
   test('unknown names the reason; an unreadable section is a problem, not a clean line', async () => {
-    expect((await view({ state: 'unknown', checkedAt: at, detail: 'lab-agent answered HTTP 401' })).html).toContain('was not read: lab-agent answered HTTP 401');
+    expect((await view({ state: 'unknown', checkedAt: at, detail: 'lab-agent answered HTTP 401' })).html).toContain('was not read: Pulse answered HTTP 401');
     const bad = await view({ state: 'up', uptimeSec: 'x' });
     expect(bad.problems).toContain('the staging clock was unreadable');
     expect(bad.html).not.toContain('Staging up');

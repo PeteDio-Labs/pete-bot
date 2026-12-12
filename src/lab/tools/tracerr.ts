@@ -121,7 +121,7 @@ export function tracerrTools(cfg: TracerrConfig): LabTool[] {
         cfg.timeoutMs ?? 40_000,
         'tracerr',
       );
-      if (res.status === 401 || res.status === 403) throw new LabToolError(`tracerr refused the lab-agent token (HTTP ${res.status})`);
+      if (res.status === 401 || res.status === 403) throw new LabToolError(`tracerr refused the Pulse token (HTTP ${res.status})`);
       if (res.status === 404) throw new LabToolError(`tracerr has no tool named ${spec.name} (HTTP 404); the tool list has drifted`);
       if (res.status === 502) {
         // tracerr answers 502 with { ok: false, error } when a tool cannot read the stack (PET-638).
@@ -154,7 +154,7 @@ export function tracerrTools(cfg: TracerrConfig): LabTool[] {
 /**
  * POST one write tool to tracerr and return its text. Handles the HTTP and envelope failures the
  * same way for every write; the caller checks the sentence that says what tracerr did.
- * tracerr answers 403 unless lab-agent's scope (petedio-iac mtrace_write_scopes) names the tool.
+ * tracerr answers 403 unless Pulse's scope (petedio-iac mtrace_write_scopes) names the tool.
  */
 async function tracerrWrite(cfg: TracerrConfig, tool: string, payload: Record<string, unknown>, what: string): Promise<string> {
   const res = await fetchWithTimeout(
@@ -164,7 +164,7 @@ async function tracerrWrite(cfg: TracerrConfig, tool: string, payload: Record<st
     cfg.timeoutMs ?? 40_000,
     'tracerr',
   );
-  if (res.status === 401) throw new LabToolError('tracerr refused the lab-agent token (HTTP 401)');
+  if (res.status === 401) throw new LabToolError('tracerr refused the Pulse token (HTTP 401)');
   if (res.status === 403) throw new LabToolError(`tracerr does not let lab-agent ${what}: lab-agent is not in its write callers for ${tool} (mtrace_write_scopes). Nothing ran.`);
   if (!res.ok) {
     // tracerr reports a failed write as HTTP 502 { ok: false, error }. Say why, so the answer can too.
@@ -193,7 +193,7 @@ async function tracerrWrite(cfg: TracerrConfig, tool: string, payload: Record<st
 }
 
 /**
- * The write lab-agent sends to tracerr for a download: `request_missing_search` for ONE title, optionally one season and
+ * The write Pulse sends to tracerr for a download: `request_missing_search` for ONE title, optionally one season and
  * one kind. With `dryRun` it changes nothing and returns what tracerr would do.
  * Only POST /v1/media/act reaches it, after you tapped Confirm.
  */
@@ -243,7 +243,7 @@ export async function previewReplaceViaTracerr(cfg: TracerrConfig, title: string
 }
 
 /**
- * The write lab-agent sends to tracerr to replace a movie that downloaded as the wrong film:
+ * The write Pulse sends to tracerr to replace a movie that downloaded as the wrong film:
  * `request_replace_movie` deletes that movie's one file, blocklists the release Radarr grabbed and searches again.
  * ⚠ IT DELETES A FILE. Only POST /v1/media/act reaches it, after you tapped Confirm. It names the file id and grab id
  * the card showed; tracerr refuses when either changed, and only a reply that says the file was deleted counts as done.
@@ -261,7 +261,7 @@ export const PLEX_SECTIONS = ['Movies', 'TV Shows'] as const;
 export type PlexSection = (typeof PLEX_SECTIONS)[number];
 
 /**
- * The write lab-agent sends to tracerr after you tapped Confirm: `request_plex_refresh` starts a scan of ONE library
+ * The write Pulse sends to tracerr after you tapped Confirm: `request_plex_refresh` starts a scan of ONE library
  * section on both Plex servers. It deletes nothing. With `dryRun` it changes nothing and returns what it would scan.
  * ⚠ EVERY SERVER MUST ANSWER. tracerr prints one line per Plex server, and a scan that one server refused is a failure
  * here, so the card never says "refreshed" over a half-done scan.
@@ -276,7 +276,7 @@ export async function refreshPlexViaTracerr(cfg: TracerrConfig, section: PlexSec
 }
 
 /**
- * The write lab-agent sends to tracerr after you tapped Confirm: `request_seerr_sync` starts seerr's availability-sync job
+ * The write Pulse sends to tracerr after you tapped Confirm: `request_seerr_sync` starts seerr's availability-sync job
  * and no other. It takes no title. With `dryRun` it changes nothing and says whether the job is idle.
  * ⚠ It reports that the sync STARTED, not that it finished. A refusal (job running, job missing) throws, so a card never says "started" over a refusal.
  */
@@ -318,7 +318,7 @@ export async function previewGrabViaTracerr(cfg: TracerrConfig, title: string): 
 }
 
 /**
- * The write lab-agent sends to tracerr after you tapped Confirm: `request_grab_release` grabs ONE release that Radarr
+ * The write Pulse sends to tracerr after you tapped Confirm: `request_grab_release` grabs ONE release that Radarr
  * rejected only for the seeder minimum. It overrides that rejection and nothing else. It names the guid and indexer the
  * card showed; tracerr refuses when either changed, and only a reply that says Radarr accepted the grab counts as done.
  */
@@ -359,7 +359,7 @@ export async function previewBlocklistViaTracerr(cfg: TracerrConfig, title: stri
 }
 
 /**
- * The write lab-agent sends to tracerr after you tapped Confirm: `request_blocklist` removes the failing queue items of ONE
+ * The write Pulse sends to tracerr after you tapped Confirm: `request_blocklist` removes the failing queue items of ONE
  * title from qBittorrent and blocklists their releases, so the app searches again. It names the queue ids the card showed;
  * tracerr refuses when the failing set changed, and only a reply that says it accepted removal counts as done.
  */

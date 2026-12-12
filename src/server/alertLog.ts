@@ -1,7 +1,7 @@
 /**
  * Alert IDs and the append-only alert log (observability phase 2).
  *
- * Every alert pete-bot posts to Discord carries a short ID, such as AL-7K3F9. Pedro pastes it
+ * Every alert Reflex posts to Discord carries a short ID, such as AL-7K3F9. Pedro pastes it
  * to Claude, and the lab MCP's get_alert tool finds the record here.
  *
  * THE ID. It is five characters of Crockford base32 (no I, L, O or U) from a hash, so it reads

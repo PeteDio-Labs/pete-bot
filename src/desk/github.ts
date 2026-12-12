@@ -1,5 +1,5 @@
 /**
- * The merge desk's GitHub client (PET-645). It speaks as pete-bot's own GitHub App.
+ * The merge desk's GitHub client (PET-645). It speaks as Reflex's own GitHub App.
  *
  * ⚠ THE APP KEY NEVER LEAVES THIS PROCESS. The key signs a ten-minute JWT, the JWT buys an
  * installation token, and the token is cached until five minutes before it expires. No

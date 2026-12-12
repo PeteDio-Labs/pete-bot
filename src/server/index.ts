@@ -88,7 +88,7 @@ export function createApp(client: Client): Express {
   // ── The hub: severity in, ID and record out, a DM only for a page ─
   app.post('/v1/post', createPostHandler(discordPoster(client, config.discord.ownerUserId)));
 
-  // ── Second-opinion Codex review for a thread, via lab-agent ──────
+  // ── Second-opinion Codex review for a thread, via Pulse ──────
   app.post('/v1/codex-review', codexReviewHandler());
   app.get('/v1/codex-review', codexReviewHandler());
 

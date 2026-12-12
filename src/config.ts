@@ -73,8 +73,8 @@ interface Config {
     admins: string[];
   };
   /**
-   * /lab (PET-669). pete-bot posts the question to lab-agent on 127.0.0.1 and relays the
-   * answer. lab-agent runs the model loop and holds the read credentials; pete-bot gives it
+   * /lab (PET-669). Reflex posts the question to Pulse on 127.0.0.1 and relays the
+   * answer. Pulse runs the model loop and holds the read credentials; Reflex gives it
    * none of its own. An empty token leaves /lab answering "not configured".
    */
   /** Loki's base URL, read for the dashboard's model call table. Empty leaves that table out. */
@@ -112,7 +112,7 @@ interface Config {
      */
     notifyToken: string;
     /**
-     * Bearer token for /v1/codex-review, which lab-agent calls for a thread. Its own token, so
+     * Bearer token for /v1/codex-review, which Pulse calls for a thread. Its own token, so
      * neither the notify nor the alert token can queue a review. Empty refuses every request.
      */
     codexReviewToken: string;

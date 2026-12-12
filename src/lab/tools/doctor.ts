@@ -1,5 +1,5 @@
 /**
- * ask_doctor: the one tool lab-agent gets for "why is this missing". It sends the question to the
+ * ask_doctor: the one tool Pulse gets for "why is this missing". It sends the question to the
  * media-doctor process (src/doctor), which runs a fixed list of tracerr reads and returns a verdict.
  * The doctor has no write tool, so this tool is read-only however it is called.
  */
@@ -24,7 +24,7 @@ export function askDoctorTool(cfg: { baseUrl: string; token: string; fetch?: typ
         60_000,
         'media-doctor',
       );
-      if (res.status === 401) throw new LabToolError('media-doctor refused the lab-agent token (HTTP 401)');
+      if (res.status === 401) throw new LabToolError('media-doctor refused the Pulse token (HTTP 401)');
       if (!res.ok) {
         // A 502 carries the reasons nothing was read; pass them on.
         const why = await res.json().then((raw: unknown) => { const b = raw as { summary?: unknown; findings?: Array<{ check?: string; note?: string }> }; return `: ${String(b.summary ?? '')} ${(b.findings ?? []).map((f) => `${f.check}: ${f.note}`).join('; ')}`.slice(0, 500); }).catch(() => '');

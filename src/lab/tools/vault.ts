@@ -55,7 +55,7 @@ export async function secretsHealth(
   try {
     keys = await client.list();
   } catch (err) {
-    if (err instanceof VaultSealedError) throw new Error(`SEALED: Vault is sealed (nightly seal), so the lab-agent token was not verified. Re-run once the watcher unseals it.`);
+    if (err instanceof VaultSealedError) throw new Error(`SEALED: Vault is sealed (nightly seal), so the Pulse token was not verified. Re-run once the watcher unseals it.`);
     throw err;
   }
   // The listing worked, so Vault is open. A renewal that failed while it was sealed would
@@ -89,7 +89,7 @@ export class VaultMetadataClient {
       `Vault ${method} ${this.mount}/metadata/${path}`,
     );
     if (res.status === 503) throw new VaultSealedError('Vault is sealed (HTTP 503); it unseals itself through KMS, so a seal means the restart could not reach AWS');
-    if (res.status === 403) throw new LabToolError(`Vault refused the lab-agent token for ${this.mount}/metadata/${path} (HTTP 403)`);
+    if (res.status === 403) throw new LabToolError(`Vault refused the Pulse token for ${this.mount}/metadata/${path} (HTTP 403)`);
     if (res.status === 404) return null;
     if (!res.ok) throw new LabToolError(`Vault ${method} ${this.mount}/metadata/${path} answered HTTP ${res.status}`);
     let body: { data?: unknown };

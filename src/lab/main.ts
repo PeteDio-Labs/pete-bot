@@ -1,10 +1,10 @@
 /**
  * lab-agent: the lab-map agent's own process (PET-669). It runs as the `lab-agent` Unix
- * user under its own systemd unit on 237, never inside pete-bot.
+ * user under its own systemd unit on 237, never inside Reflex.
  *
- * ⚠ WHY A SECOND PROCESS. pete-bot holds the Discord token and the merge desk's App key,
+ * ⚠ WHY A SECOND PROCESS. Reflex holds the Discord token and the merge desk's App key,
  * which can merge. This process holds the read credentials and runs the model loop, and it
- * holds nothing that can merge, deploy or write. pete-bot's /lab command reaches it over
+ * holds nothing that can merge, deploy or write. Reflex's /lab command reaches it over
  * 127.0.0.1 with the ask bearer and gives it none of its own credentials.
  *
  * Built as its own binary: `bun run build:lab-binary`.
@@ -191,7 +191,7 @@ function scheduleDrift(): void {
 scheduleDrift();
 
 // The staging box's 24-hour clock: read the guest's uptime from Proxmox each minute, alert once per
-// threshold per boot through pete-bot's /v1/notify, and serve the state to the dashboard feed.
+// threshold per boot through Reflex's /v1/notify, and serve the state to the dashboard feed.
 const stagingVmid = Number(process.env.STAGING_VMID ?? '249');
 const stagingNotify = notifier(cfg.drift.notifyUrl, cfg.drift.notifyToken, fetch, 'staging clock');
 const stagingClock = new StagingClock();

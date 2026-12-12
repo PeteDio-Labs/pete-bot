@@ -1,5 +1,5 @@
 /**
- * The last key list pete-bot read, kept so the dashboard feed can show it without starting a run (staging reads the feed
+ * The last key list Reflex read, kept so the dashboard feed can show it without starting a run (staging reads the feed
  * and never the key manager). One JSON file beside the report store: names, owners and dates only, as parseKeyList returns
  * them. A file that is missing or does not parse reads as "never read", never as an empty list.
  */

@@ -1,4 +1,4 @@
-/** pete-bot's GitHub App client (PET-645): the JWT, the token cache, and the pinned merge. */
+/** Reflex's GitHub App client (PET-645): the JWT, the token cache, and the pinned merge. */
 import { describe, it, expect } from 'bun:test';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
 import { appJwt, GitHubApp } from './github.js';

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { parseDashboard } from '../src/model.ts';
 
-// The shapes src/reports/ledger.ts and lab-agent's /v1/backups produce. src/reports/ledger.test.ts pins the producer side;
+// The shapes src/reports/ledger.ts and Pulse's /v1/backups produce. src/reports/ledger.test.ts pins the producer side;
 // this file pins that the page reads them, without importing server code the dashboard has no dependencies for.
 describe('the live feed carries the sections the page reads', () => {
-  it('parses history, triage and backups as the ledger and lab-agent write them', () => {
+  it('parses history, triage and backups as the ledger and Pulse write them', () => {
     const now = '2026-11-24T12:00:00.000Z';
     const feed = {
       generatedAt: now,

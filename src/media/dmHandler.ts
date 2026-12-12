@@ -5,7 +5,7 @@
  * from a server channel is ignored without an answer, so the app never reveals itself to
  * a stranger. The gate is the author's id, not a header or a name.
  *
- * ⚠ A FAILURE IS SAID, NEVER SKIPPED. A model that is cold, lab-agent being down and an
+ * ⚠ A FAILURE IS SAID, NEVER SKIPPED. A model that is cold, Pulse being down and an
  * empty answer all produce a visible line saying so. Silence reads as "it worked".
  */
 import type { Message } from 'discord.js';
@@ -49,7 +49,7 @@ export function describe(outcome: MediaOutcome): string {
   const r = outcome.result;
   const failed = r.toolCalls.filter((t) => !t.ok).length;
   const tools = [...new Set(r.toolCalls.map((t) => t.name))].join(', ') || 'none';
-  // Name which read failed. The error text stays in lab-agent's journal (`toolErrors` in the `media ask answered` line):
+  // Name which read failed. The error text stays in Pulse's journal (`toolErrors` in the `media ask answered` line):
   // a reply is not the place for raw tool errors.
   const why = [...new Set((r.toolErrors ?? []).map((e) => e.name))].slice(0, 3).join(', ');
   const notes = [r.incomplete ? 'incomplete' : '', failed ? `${failed} read(s) failed${why ? ` (${why})` : ''}` : ''].filter(Boolean).join(', ');

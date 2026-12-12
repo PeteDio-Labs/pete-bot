@@ -1,7 +1,7 @@
 /**
- * lab-agent's settings (PET-669), checked once at startup.
+ * Pulse's settings (PET-669), checked once at startup.
  *
- * ⚠ A BAD SETTING STOPS lab-agent, AND ONLY lab-agent. This process has one job, and starting it with a
+ * ⚠ A BAD SETTING STOPS Pulse, AND ONLY Pulse. This process has one job, and starting it with a
  * missing token or clone would answer every /lab with an error that looks like a lab fault,
  * so it refuses to start and systemd shows why.
  *
@@ -39,8 +39,8 @@ const EnvSchema = z.object({
   LAB_VAULT_TOKEN: z.string().min(20),
   LAB_VAULT_CA_FILE: z.string().min(1).default('/etc/lab-agent/vault-ca.pem'),
   LAB_DESK_HEALTH_URL: z.string().url().default('http://127.0.0.1:3015/health'),
-  // The nightly drift check (PET-671): pete-bot's /v1/notify and its bearer, and the time
-  // of day in UTC. The bearer is pete-bot's notify token, which opens that route alone.
+  // The nightly drift check (PET-671): Reflex's /v1/notify and its bearer, and the time
+  // of day in UTC. The bearer is Reflex's notify token, which opens that route alone.
   LAB_NOTIFY_URL: z.string().url().default('http://127.0.0.1:3015/v1/notify'),
   LAB_NOTIFY_TOKEN: TOKEN,
   LAB_DRIFT_AT: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM in UTC').default('11:15'),
@@ -68,10 +68,10 @@ const EnvSchema = z.object({
   LAB_DOCTOR_URL: z.string().url().default('http://127.0.0.1:8241'),
   LAB_DOCTOR_TOKEN: TOKEN.optional(),
   // request_codex_review and check_codex_review (the lab MCP only). Offered when the token is set;
-  // it is pete-bot's CODEX_REVIEW_BEARER_TOKEN, which opens /v1/codex-review alone.
+  // it is Reflex's CODEX_REVIEW_BEARER_TOKEN, which opens /v1/codex-review alone.
   LAB_CODEX_REVIEW_URL: z.string().url().default('http://127.0.0.1:3015/v1/codex-review'),
   LAB_CODEX_REVIEW_TOKEN: TOKEN.optional(),
-  // get_alert (the lab MCP only): pete-bot's append-only alert log on this host. Offered when set.
+  // get_alert (the lab MCP only): Reflex's append-only alert log on this host. Offered when set.
   LAB_ALERT_LOG_PATH: z.string().min(1).optional(),
   // query_logs and trace_request (the lab MCP only): Loki on metrics-240, read-only. Offered when set.
   LAB_LOKI_URL: z.string().url().optional(),

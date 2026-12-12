@@ -1,5 +1,5 @@
 /**
- * The newest backup copy per guest as the dashboard feed carries it. lab-agent holds the Proxmox read and serves it at
+ * The newest backup copy per guest as the dashboard feed carries it. Pulse holds the Proxmox read and serves it at
  * GET /v1/backups; this module asks for it, caches the answer briefly, and returns null on any failure, so the feed
  * leaves the section out and the page says it was not read. A failure never becomes an empty list of guests.
  */
@@ -11,7 +11,7 @@ type Fetch = (url: string, init: { headers: Record<string, string>; signal: Abor
 export type BackupsRead = { ok: true; report: Record<string, unknown> } | { ok: false; why: string };
 
 export async function readBackups(url: string, token: string, fetchFn: Fetch = fetch as unknown as Fetch): Promise<BackupsRead> {
-  if (!token) return { ok: false, why: 'no token for lab-agent is set' };
+  if (!token) return { ok: false, why: 'no token for Pulse is set' };
   try {
     const r = await fetchFn(`${url.replace(/\/$/, '')}/v1/backups`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!r.ok) return { ok: false, why: `lab-agent answered HTTP ${r.status}` };

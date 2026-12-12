@@ -1,9 +1,9 @@
 /**
  * media-doctor: the read-only "why is this missing" check, in its own process.
  *
- * ⚠ WHY A SEPARATE HARNESS. lab-agent's model sees a long tool list and can act through a Confirm
+ * ⚠ WHY A SEPARATE HARNESS. Pulse's model sees a long tool list and can act through a Confirm
  * card. The doctor holds one fixed list of tracerr reads and no write tool, so a wrong or steered
- * question can only read. lab-agent gets one tool, `ask_doctor`, instead of the whole list.
+ * question can only read. Pulse gets one tool, `ask_doctor`, instead of the whole list.
  *
  * ⚠ THE CODE DECIDES. No model picks a check or a verdict. The checks run together and the findings
  * come back in a fixed order, root causes first (storage, disk, VPN, indexers, queue, then the named

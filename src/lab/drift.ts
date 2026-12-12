@@ -1,6 +1,6 @@
 /**
  * The nightly drift check (PET-671): live Proxmox guests against the vault's inventory and
- * host notes. It runs inside lab-agent at LAB_DRIFT_AT (11:15Z by default).
+ * host notes. It runs inside Pulse at LAB_DRIFT_AT (11:15Z by default).
  *
  * ⚠ NO MODEL IS CALLED. compareLab() is a pure function over three reads, and the DM carries
  * its findings as plain lines. The check costs no API spend and can't invent or drop a
@@ -189,10 +189,10 @@ export async function readLab(readers: LabReaders): Promise<DriftReads> {
   return { guests: g.value, inventory: v.value.inventory, notes: v.value.notes, unparsed: v.value.unparsed, vaultSource: v.value.source };
 }
 
-/** `report` marks a routine finding list that pete-bot may keep for the dashboard instead of DMing. A failure never sets it. */
+/** `report` marks a routine finding list that Reflex may keep for the dashboard instead of DMing. A failure never sets it. */
 export type Notify = (message: string, opts?: { report?: boolean }) => Promise<void>;
 
-/** POST one message to pete-bot's /v1/notify, as "lab-agent drift". Throws on anything but 2xx. */
+/** POST one message to Reflex's /v1/notify, as "lab-agent drift". Throws on anything but 2xx. */
 export function notifier(url: string, token: string, fetchImpl: typeof fetch = fetch, from = 'lab-agent drift check'): Notify {
   return async (message, opts) => {
     const res = await fetchImpl(url, {
@@ -205,7 +205,7 @@ export function notifier(url: string, token: string, fetchImpl: typeof fetch = f
   };
 }
 
-/** pete-bot answered, and not with 2xx. A 4xx here is a wrong request or bearer, and a retry sends the same one. */
+/** Reflex answered, and not with 2xx. A 4xx here is a wrong request or bearer, and a retry sends the same one. */
 export class NotifyRefused extends Error {
   constructor(readonly status: number) {
     super(`/v1/notify answered HTTP ${status}`);
@@ -277,7 +277,7 @@ export async function runDriftCheck(deps: DriftDeps): Promise<DriftOutcome> {
   // null when there was nothing to send, so a clean run never reads as a failed delivery.
   let delivered: boolean | null = null;
   if (message) {
-    // One failed delivery must not lose the night: pete-bot may be restarting at 11:15Z.
+    // One failed delivery must not lose the night: Reflex may be restarting at 11:15Z.
     const delays = deps.retryDelaysMs ?? [15_000, 60_000];
     for (let attempt = 0; attempt <= delays.length && delivered !== true; attempt++) {
       if (attempt > 0) await new Promise((r) => setTimeout(r, delays[attempt - 1]));

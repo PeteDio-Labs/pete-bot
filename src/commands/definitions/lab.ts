@@ -1,8 +1,8 @@
 // /lab — ask the lab-map agent a question about the homelab (PET-669).
 //
-// "Where does Plane run", "is Vault up", "what changed on 237". pete-bot passes the
-// question to lab-agent on 127.0.0.1, which answers from read-only tools and names its
-// sources. pete-bot itself runs no model and reads nothing in the lab.
+// "Where does Plane run", "is Vault up", "what changed on 237". Reflex passes the
+// question to Pulse on 127.0.0.1, which answers from read-only tools and names its
+// sources. Reflex itself runs no model and reads nothing in the lab.
 import { SlashCommandBuilder, ApplicationIntegrationType, InteractionContextType } from 'discord.js';
 
 export const labCommand = new SlashCommandBuilder()

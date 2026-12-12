@@ -78,7 +78,7 @@ export function ollamaReviewer(s: QwenSettings, fetchImpl: typeof fetch = fetch)
 
 /**
  * The same review through llm-gateway, queued and audited as caller `desk-review`. Priority 7 puts it behind
- * alert triage (0) and lab-agent's answers (5, the gateway's default), because a held PR can wait and a person cannot.
+ * alert triage (0) and Pulse's answers (5, the gateway's default), because a held PR can wait and a person cannot.
  * The timeout covers the wait in the queue and the run.
  *
  * Only a gateway that cannot be reached falls back to `direct`. A gateway that answers with an error or late gets

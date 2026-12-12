@@ -1,4 +1,4 @@
-# Pete Bot
+# Reflex
 
 A Discord surface for the PeteDio homelab. It relays alerts and starts media updates,
 and it holds no tools of its own.
@@ -25,12 +25,12 @@ It asks [tracerr](https://github.com/PeteDio-Labs/petedio-media-control) nothing
 `/ask` and plain-DM questions went in PET-518, when Muse took over asking tracerr.
 
 **The media assistant (PET-869)** brings plain DMs back, behind `MEDIA_CHAT=on` and off by
-default. The owner's DM text goes to lab-agent's `POST /v1/media/ask` with the last six turns, and the
+default. The owner's DM text goes to Pulse's `POST /v1/media/ask` with the last six turns, and the
 answer comes back with the tools it read. A message from anyone else, from a bot or from a
 server channel gets no answer. Discord delivers a DM's content to the app it is addressed to
 without the `MessageContent` privileged intent, so the app still requests none. It does
 request `Partials.Channel`, because discord.js drops the first DM from an uncached channel
-without it. Until lab-agent serves `/v1/media/ask`, a question answers `No answer: lab-agent
+without it. Until Pulse serves `/v1/media/ask`, a question answers `No answer: Pulse
 answered HTTP 404`, which is why the switch stays off.
 
 ## It is a user-installed app, not a server bot
@@ -95,7 +95,7 @@ it would have made. Use it first on a new repository. `/health` reports the desk
 `misconfigured` (with the reason), `starting` or `running`, and a running desk names the
 PRs its last poll read.
 
-What the desk needs on the host is in `.env.example`: pete-bot's own GitHub App key, an
+What the desk needs on the host is in `.env.example`: Reflex's own GitHub App key, an
 ssh key that codex-248 forces to `codex-review-gate`, a pinned `known_hosts` for 248, and
 `python3` with PyYAML for the classifier. The App needs **Contents** and **Pull requests**
 write, **Checks** and **Commit statuses** read, and **Metadata** read.
@@ -131,7 +131,7 @@ item per exploited or high-severity finding, at most five a day; the finding's k
 off or the save fails, the report goes out as a DM, so turning the DMs off cannot lose one. Set `REPORTS_DM=on` to
 get the DMs back. `/health` shows `kept for the dashboard` in each report's last result.
 
-The drift check posts its findings to `/v1/notify` with `kind: "report"`. When the dashboard is listening, pete-bot
+The drift check posts its findings to `/v1/notify` with `kind: "report"`. When the dashboard is listening, Reflex
 keeps them as `report-drift` and sends no DM. A failed drift read never sets `kind`, so it still DMs. If the hub is
 off or the save fails, the findings DM. `REPORTS_DM=on` keeps them in the DMs too.
 
@@ -152,7 +152,7 @@ threads. Each report says so.
 ## The lab tool library (PET-668)
 
 `src/lab/tools/` holds the read-only tools that the lab-map agent's `/lab` loop (PET-669)
-and the lab MCP at `pdlab.dev/mcp/lab` (PET-667) both call. Nothing in the pete-bot process
+and the lab MCP at `pdlab.dev/mcp/lab` (PET-667) both call. Nothing in the Reflex process
 imports it: it runs in its own `lab-agent` process, never beside the desk key.
 
 | Tool | Reads |
@@ -166,7 +166,7 @@ Each tool takes a zod-checked input, returns its data with a `source` line sayin
 read, and caps its output at 16 KB. A read that fails, or that finds nothing where
 something must exist, returns an error, never an empty success.
 
-## lab-agent and /lab (PET-669)
+## Pulse and /lab (PET-669)
 
 `lab-agent` is a second binary from this repo (`bun run build:lab-binary`, entry
 `src/lab/main.ts`). It runs as its own Unix user and systemd unit on 237 and listens on
@@ -178,20 +178,20 @@ something must exist, returns an error, never an empty success.
 | `GET /health` | One flag per dependency: model (Ollama's `/api/tags`, which proves the model is pulled and spends nothing), proxmox, vault clone, kuma. HTTP 503 unless all are up |
 
 The loop calls the local Qwen model on Ollama (`LAB_OLLAMA_URL`, default model `qwen3:8b`). With `LAB_LLM_GATEWAY_URL` and `LAB_LLM_GATEWAY_TOKEN` both set, each call goes through llm-gateway's `POST /v1/chat` instead, so it is queued and audited as caller `lab-agent`. Only an unreachable gateway falls back to Ollama direct, and the log says so. A gateway that answers with an error does not fall back, with at most 8 model turns,
-1,024 output tokens per turn, and an 80-second deadline per answer, inside pete-bot's 120-second
+1,024 output tokens per turn, and an 80-second deadline per answer, inside Reflex's 120-second
 wait. The last turn offers no tools, so the model answers from what it read. A tool error
 reaches the model marked as an error. An answer that hit a limit, was cut or came back empty
 is marked incomplete, and `/lab` shows it in yellow. One question runs at a time; a second
 gets 429.
 
 `/lab <question>` in Discord posts to that route and relays the answer, with a footer naming
-the tools, any failed reads and the tokens. pete-bot runs no model for it and gives
+the tools, any failed reads and the tokens. Reflex runs no model for it and gives
 `lab-agent` none of its own credentials. With `LAB_ASK_TOKEN` empty, `/lab` answers "not
 configured". `lab-agent` refuses to start on a missing or malformed setting.
 
-## The media assistant's lab-agent side (PET-869)
+## The media assistant's Pulse side (PET-869)
 
-`POST /v1/media/ask` on lab-agent takes `{"question", "history"}` (at most 12 turns) with the ask bearer
+`POST /v1/media/ask` on Pulse takes `{"question", "history"}` (at most 12 turns) with the ask bearer
 and runs the same Qwen loop and limits as `/v1/ask`, over the media tools only. It shares the
 one-question slot with `/v1/ask`, so a second request gets 429. With `LAB_MTRACE_TOKEN` empty it
 answers 404, and `lab-agent` starts without the route.
@@ -218,15 +218,15 @@ past. With the variable empty, the desk behaves as before and reads no PR commen
 
 Claude's review is the review of record. A thread that wants Codex as a second opinion calls the lab MCP's
 `request_codex_review` (repo, PR, optional effort) and then polls `check_codex_review`. Only the lab MCP serves
-these two tools: the `/lab` model loop and the media assistant do not. lab-agent holds no key to codex-248. It
-calls `POST|GET /v1/codex-review` on pete-bot, which queues through the merge desk's own `CodexQueue`, so the
+these two tools: the `/lab` model loop and the media assistant do not. Pulse holds no key to codex-248. It
+calls `POST|GET /v1/codex-review` on Reflex, which queues through the merge desk's own `CodexQueue`, so the
 gate's one-review-at-a-time lock and repo-name check apply. A request is limited to `DESK_REPOS` plus `DESK_REVIEW_ONLY_REPOS` (repos where a thread may ask for Codex but the desk never decides or merges), to an open PR,
 and to a head with no Codex review yet. A repeat for the same head answers `already-queued`.
 
 The queue call answers at once and the review takes minutes. A quota refusal (`rate_limit_reached` or
 `codex-quota` in the gate's output) reads `rate_limited` in the status, with `blockedBy` (the window that refused, such as `5-hour` or `weekly`) and `limits` (each window's used percent and reset time in ET) read from `codex-quota`'s output. A zero exit with no Codex review of the
 head reads `failed`. Requests live in memory, so a restart forgets them and `status` then reads GitHub alone.
-`/v1/codex-review` takes its own `CODEX_REVIEW_BEARER_TOKEN`, which no other route accepts. lab-agent reads the
+`/v1/codex-review` takes its own `CODEX_REVIEW_BEARER_TOKEN`, which no other route accepts. Pulse reads the
 same value as `LAB_CODEX_REVIEW_TOKEN` and offers the tools only when it is set.
 
 `LAB_MTRACE_TOKEN` is lab-agent's own tracerr caller (`token_lab-agent`), never pete-bot's. 237 reaches tracerr on
@@ -265,37 +265,37 @@ To compare tool counts, restart with a different list and read the `tools` and `
 ### Changes need your tap (PET-869)
 
 The model cannot change anything. Its `request_action` tool validates a request and returns a
-proposal, and lab-agent hands the proposals to pete-bot with the answer. Three actions exist:
+proposal, and Pulse hands the proposals to Reflex with the answer. Three actions exist:
 
 | Action | Runs | Confirm |
 |---|---|---|
-| `subtitles` for one title that resolved to one Bazarr item | `POST /v1/media/act` on lab-agent: Bazarr `PATCH /api/series` or `/api/movies` with `action=search-missing` | yes |
-| `replace` for one movie that downloaded as the wrong film | `POST /v1/media/act` on lab-agent: tracerr `request_replace_movie`, which deletes the movie's one file, blocklists the grabbed release and searches again. The card quotes the dry run, which names the file and the release | yes |
-| `blocklist` for one title with a stalled, failed or import-blocked download | `POST /v1/media/act` on lab-agent: tracerr `request_blocklist`, which removes that title's failing queue items from qBittorrent, blocklists the releases and lets the app search again. The card names the items; tracerr refuses if the failing set changed since the dry run | yes |
-| `grab_release` for one movie whose releases are all held back by the seeder minimum | `POST /v1/media/act` on lab-agent: tracerr `request_grab_release`, which grabs the one release Radarr rejected only for too few seeders. The card names the release and its seeders; tracerr refuses if the release changed since the dry run, if any other rejection applies, or if the movie has a file | yes |
-| `plex_refresh` for one title that Radarr or Sonarr has and Plex does not show | `POST /v1/media/act` on lab-agent: tracerr `request_plex_refresh`, which scans the title's whole library section (`Movies` or `TV Shows`) on both Plex servers. It deletes nothing, and a scan that one server refuses counts as failed. The card quotes the dry run | yes |
-| `seerr_sync` when a title is in Plex but seerr shows it missing or partially available | `POST /v1/media/act` on lab-agent: tracerr `request_seerr_sync`, which starts seerr's `availability-sync` job and no other. It takes no title, refuses while the job runs, and reports that the sync started, not that it finished. The card quotes the dry run | yes |
+| `subtitles` for one title that resolved to one Bazarr item | `POST /v1/media/act` on Pulse: Bazarr `PATCH /api/series` or `/api/movies` with `action=search-missing` | yes |
+| `replace` for one movie that downloaded as the wrong film | `POST /v1/media/act` on Pulse: tracerr `request_replace_movie`, which deletes the movie's one file, blocklists the grabbed release and searches again. The card quotes the dry run, which names the file and the release | yes |
+| `blocklist` for one title with a stalled, failed or import-blocked download | `POST /v1/media/act` on Pulse: tracerr `request_blocklist`, which removes that title's failing queue items from qBittorrent, blocklists the releases and lets the app search again. The card names the items; tracerr refuses if the failing set changed since the dry run | yes |
+| `grab_release` for one movie whose releases are all held back by the seeder minimum | `POST /v1/media/act` on Pulse: tracerr `request_grab_release`, which grabs the one release Radarr rejected only for too few seeders. The card names the release and its seeders; tracerr refuses if the release changed since the dry run, if any other rejection applies, or if the movie has a file | yes |
+| `plex_refresh` for one title that Radarr or Sonarr has and Plex does not show | `POST /v1/media/act` on Pulse: tracerr `request_plex_refresh`, which scans the title's whole library section (`Movies` or `TV Shows`) on both Plex servers. It deletes nothing, and a scan that one server refuses counts as failed. The card quotes the dry run | yes |
+| `seerr_sync` when a title is in Plex but seerr shows it missing or partially available | `POST /v1/media/act` on Pulse: tracerr `request_seerr_sync`, which starts seerr's `availability-sync` job and no other. It takes no title, refuses while the job runs, and reports that the sync started, not that it finished. The card quotes the dry run | yes |
 | `update_check` for one target | the `/update check` workflow run, followed in the DM | no, it reads and changes nothing |
 | `update_apply` for one target | the `/update apply` workflow run, with force off | yes |
 
-A button names a random id. The action and its arguments stay in pete-bot's memory, so a forged
+A button names a random id. The action and its arguments stay in Reflex's memory, so a forged
 `customId` cannot name a different title or target. A tap works once, within ten minutes, for the
 owner only, and removes the buttons first. A restart empties the store, and old buttons then say
-they expired. The Bazarr key (`LAB_BAZARR_KEY`) lives in lab-agent's env and never reaches
-pete-bot or the model. Without it there are no subtitle tools and `/v1/media/act` answers 404.
+they expired. The Bazarr key (`LAB_BAZARR_KEY`) lives in Pulse's env and never reaches
+Reflex or the model. Without it there are no subtitle tools and `/v1/media/act` answers 404.
 Refreshing Plex is not offered yet: it needs a Plex token and its own proposal.
 
 ## media-doctor: the read-only "why is this missing" check
 
 `src/doctor/` is its own process (`bun run build:doctor-binary`), bound to 127.0.0.1. It holds six tracerr reads and no write tool: `check_storage_pools`, `check_disk_space`, `check_vpn`, `check_indexers`, `list_queue_errors` and, when you name a title, `trace_request`. The code runs them together and returns them in that order, with tracerr's text for each with a count of what it read. A check that fails is `unreadable`, never a pass. A keyword match on tracerr's text flags a check, and no match never reads as healthy: the summary says to read each note. Reading nothing returns 502. No model picks a check or writes the verdict.
 
-`POST /v1/diagnose` takes `{ title?, season?, episode? }` and a bearer token. An empty `DOCTOR_TOKEN` stops startup. lab-agent offers one more tool, `ask_doctor`, when `LAB_DOCTOR_TOKEN` is set. It sits beside the existing tracerr reads and replaces none of them; removing the single reads from lab-agent is a separate decision. The `doctor` kit holds it, so `LAB_MEDIA_TOOLKITS` must name `doctor` (or be unset) to offer it. Any fix still goes through the existing Confirm card.
+`POST /v1/diagnose` takes `{ title?, season?, episode? }` and a bearer token. An empty `DOCTOR_TOKEN` stops startup. Pulse offers one more tool, `ask_doctor`, when `LAB_DOCTOR_TOKEN` is set. It sits beside the existing tracerr reads and replaces none of them; removing the single reads from Pulse is a separate decision. The `doctor` kit holds it, so `LAB_MEDIA_TOOLKITS` must name `doctor` (or be unset) to offer it. Any fix still goes through the existing Confirm card.
 
 | Variable | Process | Effect |
 |---|---|---|
 | `DOCTOR_TOKEN`, `DOCTOR_TRACERR_TOKEN` | doctor | Required. Bearer for callers, and the doctor's own tracerr read token. |
 | `DOCTOR_PORT`, `DOCTOR_TRACERR_URL` | doctor | Default 8241 and `http://192.168.50.237:8237`. |
-| `LAB_DOCTOR_URL`, `LAB_DOCTOR_TOKEN` | lab-agent | Default `http://127.0.0.1:8241`. The token turns `ask_doctor` on. |
+| `LAB_DOCTOR_URL`, `LAB_DOCTOR_TOKEN` | Pulse | Default `http://127.0.0.1:8241`. The token turns `ask_doctor` on. |
 
 The systemd unit and the secrets for 237 are not part of this change.
 
@@ -315,13 +315,13 @@ plus one plain line per finding.
   `Hosts/` file with no `type: host`, an inventory row that does not parse (including one above
   the first `###` node heading or with no leading pipe), and a guest note
   with no numeric `vmid` or an unknown `kind` are all reported, never skipped.
-- A DM that pete-bot refuses is tried three times, with waits of 15 s and 60 s, so a restart at
+- A DM that Reflex refuses is tried three times, with waits of 15 s and 60 s, so a restart at
   11:15 UTC does not lose the night. `/health` reports `drift` down if all three fail.
 - The DM holds about 1,700 characters. Past that it drops whole lines and says how many. Every
   finding is in the run's `drift check` log line (`journalctl -u lab-agent`) and in the
   `lines` field of the `POST /v1/drift/run` answer.
 
-The DM goes through pete-bot's `/v1/notify` with `LAB_NOTIFY_TOKEN`. To run the check
+The DM goes through Reflex's `/v1/notify` with `LAB_NOTIFY_TOKEN`. To run the check
 without waiting for the schedule, `POST /v1/drift/run` with the ask bearer; it DMs exactly
 as the nightly run does, and returns the outcome with every finding.
 
@@ -351,7 +351,7 @@ Phase 1 adds three tools to the library for both doors:
 
 | Tool | Reads |
 |---|---|
-| `check_merge_desk` | pete-bot's `/health`: the merge desk's mode and last poll |
+| `check_merge_desk` | Reflex's `/health`: the merge desk's mode and last poll |
 | `check_services` | `systemctl show` for `pete-bot.service` and `lab-agent.service` only |
 | `check_secrets` | KV v2 metadata under `kv/metadata/services/`: names, versions and times, never a value or a field name |
 
@@ -394,7 +394,7 @@ Bun 1.4.2 or later is required.
 | Command | What it does |
 |---------|--------------|
 | `/status` | Reports how many incidents are open, whether `/update` is configured, and uptime |
-| `/lab <question>` | Asks lab-agent where something runs, whether it is up, or what changed (PET-669) |
+| `/lab <question>` | Asks Pulse where something runs, whether it is up, or what changed (PET-669) |
 | `/update check [target]` | Shows current and available versions through GitHub Actions; changes nothing |
 | `/update apply <target> [force]` | Applies available updates through the same workflow. Plex skips itself while anyone is watching, unless `force` |
 
@@ -447,7 +447,7 @@ A bad body returns 400, and a Discord failure returns 502. The log holds the sen
 message id, never the text.
 
 The Anthropic API gateway (PET-617) is retired (PET-744). `lab-agent` runs on Ollama, and no route in this process
-holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at lab-agent's startup.
+holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at Pulse's startup.
 
 ## Environment variables
 
@@ -464,7 +464,7 @@ holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at lab-agent's startup
 | `ALERT_BEARER_TOKEN` | No | — | Bearer token for `/v1/alert`, which Uptime Kuma sends. Empty refuses every alert |
 | `NOTIFY_BEARER_TOKEN` | No | — | Bearer token for `/v1/notify`, which sessions send. Empty refuses every notify |
 | `DESK_CLAUDE_REVIEWERS` | No | — | Comma-separated GitHub logins whose `Claude review:` line is the required review for tier 0 and 1. Empty keeps the Codex-only gate |
-| `CODEX_REVIEW_BEARER_TOKEN` | No | — | Bearer token for `/v1/codex-review`, which lab-agent calls. Empty refuses every request |
+| `CODEX_REVIEW_BEARER_TOKEN` | No | — | Bearer token for `/v1/codex-review`, which Pulse calls. Empty refuses every request |
 | `ALERT_COALESCE_MS` | No | `60000` | Grouping window; `0` disables grouping |
 | `ALERT_STATE_PATH` | No | — | Open incidents on disk; empty means memory only |
 | `GITHUB_UPDATES_TOKEN` | No | — | Token `/update` dispatches with; empty leaves `/update` saying it is not configured |
@@ -502,7 +502,7 @@ been deleted, so a working command and a broken one scraped identically.
 ```
 src/
 ├── clients/      # githubActions — starts and follows the /update run
-├── lab/          # lab-agent (PET-669): settings, the agent loop and its HTTP surface
+├── lab/          # Pulse (PET-669): settings, the agent loop and its HTTP surface
 │   └── tools/    # the read-only lab tool library (PET-668)
 ├── commands/     # /status, /update and /lab definitions, and registration
 ├── events/       # interactionCreate (slash commands)
@@ -528,7 +528,7 @@ reached Discord by grepping the journal for `logged in as`, because a bad token 
 
 ## Weekly PR report and dashboard (PET-868)
 
-Every Sunday after 22:30 Eastern, pete-bot stores one record per Monday-to-Sunday week: the PRs merged across `REPORT_REPOS`, counts by repo and author, and a two-sentence focus summary from `qwen3:8b` on the Ollama LXC (246). A past week that has no record is built at the next check. Weeks before 2026-11-02 are not back-filled.
+Every Sunday after 22:30 Eastern, Reflex stores one record per Monday-to-Sunday week: the PRs merged across `REPORT_REPOS`, counts by repo and author, and a two-sentence focus summary from `qwen3:8b` on the Ollama LXC (246). A past week that has no record is built at the next check. Weeks before 2026-11-02 are not back-filled.
 
 To turn it on, set `REPORTS_MODE=on` and these variables:
 
@@ -545,7 +545,7 @@ If Qwen cannot answer, the week keeps its count and shows "Summary not generated
 
 ## Secrets API (dashboard)
 
-The feed's `backups`, `history` and `triage` sections come from three places. `backups` is the newest backup copy per guest, read by lab-agent from Proxmox (`GET /v1/backups`, the ask bearer, cached 5 minutes) and left out of the feed when the read fails. `history` and `triage` come from `dashboard-ledger.json` beside the report store (`src/reports/ledger.ts`), which a sampler fills every 5 minutes: alerts per day, one uptime cell per service per half hour, and the incident counts since the ledger began. CVE days come from the hub's daily records. Triage is not wired into the alert path, so every incident counts as sent plain unless a held DOWN carried a card. No failover drill is recorded anywhere, so the drill list is empty.
+The feed's `backups`, `history` and `triage` sections come from three places. `backups` is the newest backup copy per guest, read by Pulse from Proxmox (`GET /v1/backups`, the ask bearer, cached 5 minutes) and left out of the feed when the read fails. `history` and `triage` come from `dashboard-ledger.json` beside the report store (`src/reports/ledger.ts`), which a sampler fills every 5 minutes: alerts per day, one uptime cell per service per half hour, and the incident counts since the ledger began. CVE days come from the hub's daily records. Triage is not wired into the alert path, so every incident counts as sent plain unless a held DOWN carried a card. No failover drill is recorded anywhere, so the drill list is empty.
 
 `/api/keys` serves the dashboard's Secrets screen, on the same listener and behind the same Access check as the rest of the dashboard.
 

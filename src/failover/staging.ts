@@ -1,5 +1,5 @@
 /**
- * The staging box's 24-hour clock as the dashboard feed carries it. lab-agent holds the Proxmox read and
+ * The staging box's 24-hour clock as the dashboard feed carries it. Pulse holds the Proxmox read and
  * serves it at GET /v1/staging; this module asks for it, caches the answer briefly, and turns every failure
  * into `unknown`, never into an `up` nobody read.
  */
@@ -10,7 +10,7 @@ type Fetch = (url: string, init: { headers: Record<string, string>; signal: Abor
 
 export async function readStaging(url: string, token: string, now: Date, fetchFn: Fetch = fetch as unknown as Fetch): Promise<Record<string, unknown>> {
   const unknown = (detail: string) => ({ state: 'unknown', checkedAt: now.toISOString(), detail });
-  if (!token) return unknown('no token for lab-agent is set, so the staging clock was not read');
+  if (!token) return unknown('no token for Pulse is set, so the staging clock was not read');
   try {
     const r = await fetchFn(`${url.replace(/\/$/, '')}/v1/staging`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!r.ok) return unknown(`lab-agent answered HTTP ${r.status}`);
