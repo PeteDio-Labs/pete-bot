@@ -293,7 +293,7 @@ function stagingLine(d: DashboardData, now: number): string[] {
   const hours = (sec: number): string => `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
   const age = ageText(c.checkedAt, now);
   const text =
-    c.state === 'up' ? `Staging up ${hours(c.uptimeSec)}, shuts down at 24h (in ${hours(c.shutsDownInSec)}). Read ${age}.`
+    c.state === 'up' ? `Staging box up ${hours(c.uptimeSec)}. Each site has its own 24-hour clock, so the box stops when none has time left. Read ${age}.`
     : c.state === 'limit' ? `Staging stopped by the 24-hour limit. A new push starts a fresh 24 hours. Read ${age}.`
     : c.state === 'stopped' ? `Staging is stopped. Read ${age}.`
     : `The staging clock was not read: ${c.detail || 'no reason given'}.`;

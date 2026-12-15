@@ -1,6 +1,8 @@
 /**
- * The staging box's 24-hour clock. Staging stays up and shuts down at 24 hours of uptime, so Pedro
- * gets a warning at 3, 9 and 20 hours and the dashboard says when it will stop.
+ * The staging box's uptime reading, served to the dashboard. The box has no 24-hour limit of its own:
+ * each site has a clock in iac's staging-power, and the box stops when no site has time left. The
+ * 3, 9 and 20 hour thresholds are still computed but nothing sends them, because Discord carries only
+ * what needs Pedro and the box's uptime is not the clock.
  *
  * The state is read from Proxmox (the guest's uptime), never guessed:
  *   - `up`: the guest runs; `uptimeSec` says for how long.
