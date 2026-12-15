@@ -5,7 +5,7 @@ import { DASHBOARD_HTML } from './dashboardPage.js';
 
 const finding = (over: Partial<Finding>): Finding => ({
   key: 'k', ecosystem: 'Debian', package: 'openssl', installed: '3.0.1', fixed: '3.0.2', unfixed: [], hosts: ['a', 'b', 'c', 'd', 'e'], binaries: [], advisories: ['DSA-1'], cves: ['CVE-2026-1'],
-  kev: false, kevUnfixed: false, kevCves: [], severity: 'HIGH', summary: 's', ...over,
+  kev: false, kevUnfixed: false, kevCves: [], kevUnimportant: [], severity: 'HIGH', summary: 's', ...over,
 });
 const run = (over: Partial<CveRun>): CveRun => ({
   snapshot: { hosts: [] } as never, hostsRead: 12, hostsUnread: [{ name: 'pve02', error: 'timeout' }], queries: 900, uniqueAdvisories: 40, advisoriesFetched: 38,

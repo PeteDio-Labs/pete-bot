@@ -179,6 +179,10 @@ describe('buildCvePage', () => {
     expect(text).not.toContain('INCOMPLETE');
     expect(text.split('\n').length).toBeLessThan(6);
   });
+  it('pages when a host could not be read, so a half scan cannot look clean', async () => {
+    const clean = snap({ hosts: [{ ...snap().hosts[0]!, packages: [{ name: 'curl', version: '7.88.0-1', sourceVersion: '7.88.0-1' }] }, { name: 'pve02', ok: false, error: 'ssh timeout', packages: [], images: [], apps: [], malformedLines: 0 }] });
+    expect(buildCvePage(await runCveCheck(clean, NOW, feeds()), '2026-10-27')).toContain('pve02 unread');
+  });
   it('does not match a NodeSource build against Debian advisories', () => {
     const h = { ...snap().hosts[0]!, packages: [{ name: 'nodejs', version: '22.22.0-1nodesource1', sourceVersion: '22.22.0-1nodesource1' }] };
     expect(buildQueries(snap({ hosts: [h] }))).toEqual([]);

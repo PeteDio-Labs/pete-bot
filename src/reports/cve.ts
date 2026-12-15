@@ -355,6 +355,8 @@ export interface Finding {
   kevUnfixed: boolean;
   /** The CVE ids that CISA lists among this finding's advisories. */
   kevCves: string[];
+  /** Unfixed KEV CVEs that Debian rates unimportant: kept off the page, counted in the gaps. */
+  kevUnimportant: string[];
   /** The highest severity among the advisories that have a fix. */
   severity: Advisory['severity'];
   summary: string;
@@ -397,6 +399,7 @@ export function buildFindings(matches: OsvMatch[], advisories: Map<string, Advis
           kev: false,
           kevUnfixed: false,
           kevCves: [],
+          kevUnimportant: [],
           severity: 'unrated',
           summary: '',
         } satisfies Finding);
@@ -431,6 +434,7 @@ export function buildFindings(matches: OsvMatch[], advisories: Map<string, Advis
     // Debian rates some old KEV entries `unimportant` and never fixes them: they stay in the "no fix" count, not on the page.
     const exploited = (a: Advisory): boolean => !a.unimportant.has(`${f.ecosystem}|${f.package}`) && a.cves.some((c) => f.kevCves.includes(c) && !covered.has(`${f.key}\u0000${c}`));
     f.kevUnfixed = open.some(exploited);
+    for (const a of open) if (a.unimportant.has(`${f.ecosystem}|${f.package}`)) for (const c of a.cves) if (f.kevCves.includes(c) && !f.kevUnimportant.includes(c)) f.kevUnimportant.push(c);
     f.unfixed.sort((a, b) => Number(exploited(pending.get(b)!)) - Number(exploited(pending.get(a)!)));
   }
   for (const f of out.values()) if (f.kev) f.key = `${f.key}|kev`;
@@ -508,6 +512,9 @@ export async function runCveCheck(snapshot: InventorySnapshot, now: Date, f: Fet
   if (failed.length) advisoryGaps.push(`${failed.length} advisories could not be fetched (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ', …' : ''})`);
   const thirdParty = readHosts.reduce((n, h) => n + h.packages.filter((p) => THIRD_PARTY.test(p.version)).length, 0);
   if (thirdParty) inventoryGaps.push(`${thirdParty} NodeSource packages were not matched: Debian advisories do not describe NodeSource builds`);
+  const findings = sortFindings(buildFindings(matches, byId, kev));
+  const quieted = findings.reduce((n, x) => n + x.kevUnimportant.length, 0);
+  if (quieted) inventoryGaps.push(`${quieted} exploited-listed advisories were not paged because Debian rates them unimportant`);
   if (skipped) advisoryGaps.push(`${skipped} advisories were not fetched because the daily cap is ${DETAIL_CAP} (advisories whose id names a KEV entry went first)`);
   return {
     snapshot,
@@ -527,7 +534,7 @@ export async function runCveCheck(snapshot: InventorySnapshot, now: Date, f: Fet
     kevError,
     truncated,
     imageCount: readHosts.reduce((n, h) => n + h.images.length, 0),
-    findings: sortFindings(buildFindings(matches, byId, kev)),
+    findings,
     snapshotAgeHours: (now.getTime() - Date.parse(snapshot.generatedAt)) / 3_600_000,
   };
 }
@@ -554,7 +561,12 @@ export function buildCvePage(run: CveRun, day: string, filing: Filing = NO_FILIN
   const exploited = run.findings.filter((x) => x.kev || x.kevUnfixed);
   const stale = run.snapshotAgeHours > STALE_SNAPSHOT_HOURS;
   // A feed that failed cannot say "none exploited", so it pages like a finding.
-  if (exploited.length === 0 && !stale && !run.kevError) return null;
+  // The daily cap is expected (KEV advisories are fetched first); a failed fetch or a binary-version match is not.
+  const unreliable = run.advisoryGaps.filter((g) => !/daily cap/.test(g));
+  const unreadHosts = run.hostsUnread.filter((h) => !/is not one the matcher supports/.test(h.error));
+  const future = !snapshotFresh(run.snapshotAgeHours) && !stale;
+  const blind = unreliable.length > 0 || unreadHosts.length > 0 || future || run.truncated > 0;
+  if (exploited.length === 0 && !stale && !run.kevError && !blind) return null;
   const lines = [`**CVE check ${day}: ${exploited.length} exploited**`];
   if (run.kevError) lines.push(`${run.kevError}, so nothing is marked as exploited.`);
   for (const x of exploited.slice(0, 5)) {
@@ -562,6 +574,7 @@ export function buildCvePage(run: CveRun, day: string, filing: Filing = NO_FILIN
     lines.push(`- \`${x.package}\` on ${hosts}: ${x.kevCves[0] ?? x.cves[0] ?? x.advisories[0]}. ${upgradeHint(x)}`);
   }
   if (exploited.length > 5) lines.push(`- … ${exploited.length - 5} more`);
+  if (blind) lines.push(`Part of the scan failed: ${[...unreliable.map((g) => clip(g, 90)), ...unreadHosts.map((h) => `${h.name} unread`), run.truncated ? 'OSV answers were paged' : null, future ? 'inventory is dated in the future' : null].filter(Boolean).slice(0, 3).join('; ')}.`);
   if (stale) lines.push(`Inventory is ${Math.round(run.snapshotAgeHours / 24)} days old, so this may be out of date.`);
   if (filing.enabled && (filing.created.length || filing.gaps.length || filing.overCap)) {
     const parts = [filing.created.length ? `filed ${filing.created.join(', ')}` : null, filing.overCap ? `${filing.overCap} not tried (daily cap)` : null, ...filing.gaps].filter(Boolean);
