@@ -629,9 +629,9 @@ describe('staging clock', () => {
     const r = parseDashboard({ ...fixture, staging });
     return { html: nowView(r.data, now), problems: r.problems };
   };
-  test('an up box says how long it has run and when it shuts down', async () => {
+  test('an up box says how long it has run and that each site has its own clock', async () => {
     const { html } = await view({ state: 'up', uptimeSec: 4 * 3600 + 120, shutsDownInSec: 20 * 3600 - 120, checkedAt: at });
-    expect(html).toContain('Staging up 4h 2m, shuts down at 24h');
+    expect(html).toContain('Staging box up 4h 2m. Each site has its own 24-hour clock');
   });
   test('a stop by the limit is not called down', async () => {
     const { html } = await view({ state: 'limit', checkedAt: at, detail: 'stopped by the 24-hour limit' });

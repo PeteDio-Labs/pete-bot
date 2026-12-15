@@ -19,7 +19,7 @@ import { ALL_TOOLKITS, selectMediaTools } from './toolkits.js';
 import { buildLabTools, GitClone, LAB_UNITS, secretsHealth, VaultMetadataClient } from './tools/index.js';
 import { ProxmoxClient, readBackups } from './tools/proxmox.js';
 import { HostIndex } from './tools/hosts.js';
-import { StagingClock, alertText, type GuestReading, type StagingState } from './stagingClock.js';
+import { StagingClock, type GuestReading, type StagingState } from './stagingClock.js';
 import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, type DriftOutcome } from './drift.js';
 import { readKuma } from './tools/kuma.js';
 import { httpProbeTool } from './tools/http.js';
@@ -190,10 +190,10 @@ function scheduleDrift(): void {
 }
 scheduleDrift();
 
-// The staging box's 24-hour clock: read the guest's uptime from Proxmox each minute, alert once per
-// threshold per boot through Reflex's /v1/notify, and serve the state to the dashboard feed.
+// The staging box's state: read the guest's uptime from Proxmox each minute and serve it to the
+// dashboard feed. It sends no Discord alert. The 24-hour limit belongs to each site's own clock
+// (iac staging-power), not to the box's uptime, and Discord carries only what needs Pedro.
 const stagingVmid = Number(process.env.STAGING_VMID ?? '249');
-const stagingNotify = notifier(cfg.drift.notifyUrl, cfg.drift.notifyToken, fetch, 'staging clock');
 const stagingClock = new StagingClock();
 let stagingState: StagingState | null = null;
 async function pollStaging(): Promise<void> {
@@ -206,15 +206,7 @@ async function pollStaging(): Promise<void> {
   } catch (err) {
     why = `Proxmox read failed: ${(err as Error).message}`;
   }
-  const { state, alerts } = stagingClock.observe(reading, new Date(), why);
-  stagingState = state;
-  for (const h of alerts) {
-    try {
-      await stagingNotify(alertText(h, state.state === 'up' ? state.uptimeSec : h * 3600));
-    } catch (err) {
-      log('staging alert not delivered', { level: 'error', hours: h, error: (err as Error).message });
-    }
-  }
+  stagingState = stagingClock.observe(reading, new Date(), why).state;
 }
 void pollStaging();
 setInterval(() => void pollStaging().catch((err) => log('staging poll crashed', { level: 'error', error: (err as Error).message })), 60_000);
