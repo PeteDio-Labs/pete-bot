@@ -189,7 +189,6 @@ export function countLogsTool(cfg: LokiConfig): LabTool {
     stack: z.string().regex(LABEL, 'a stack label such as media').optional().describe('Group label, such as media'),
     app: z.string().regex(LABEL, 'an app label such as sonarr').optional().describe('App inside a stack, such as sonarr'),
     level: z.enum(['emerg', 'alert', 'crit', 'err', 'error', 'warning', 'notice', 'info', 'debug']).optional().describe('Level label'),
-    text: z.string().min(2).max(100).regex(PRINTABLE, 'printable ASCII only').optional().describe('Lines must contain this text exactly'),
     group_by: z.array(z.enum(GROUPS)).min(1).max(4).optional().describe('Labels to group by, default host and level'),
     since_hours: z.number().int().min(1).max(LOKI_MAX_HOURS).optional().describe('How far back, default 24, at most 24'),
   });
@@ -200,7 +199,6 @@ export function countLogsTool(cfg: LokiConfig): LabTool {
       'Use it to find which services emit the most warnings or errors, then read the lines with query_logs. Most hosts ship only warnings and above, so a count is a volume of shipped lines, not of everything logged; read `source` for what was examined.',
     input,
     async run(i: z.infer<typeof input>) {
-      if (i.text && redact(i.text) !== i.text) throw new LabToolError('text looks like a credential; search for the surrounding words instead');
       const sel = ['job=~".+"'];
       if (i.host) sel.push(`host="${i.host}"`);
       if (i.unit) sel.push(`unit="${literal(i.unit)}"`);
@@ -209,8 +207,7 @@ export function countLogsTool(cfg: LokiConfig): LabTool {
       if (i.level) sel.push(`level="${i.level}"`);
       const by = [...new Set(i.group_by ?? ['host', 'level'])];
       const hours = i.since_hours ?? LOKI_MAX_HOURS;
-      let inner = `{${sel.join(', ')}}`;
-      if (i.text) inner += ` |= "${literal(i.text)}"`;
+      const inner = `{${sel.join(', ')}}`;
       const logql = `sum by (${by.join(', ')}) (count_over_time(${inner}[${hours}h]))`;
       const url = new URL('/loki/api/v1/query', cfg.baseUrl);
       url.searchParams.set('query', logql);
@@ -225,7 +222,11 @@ export function countLogsTool(cfg: LokiConfig): LabTool {
       }
       if (body.status !== 'success' || !Array.isArray(body.data?.result)) throw new LabToolError('Loki answered without a success result');
       const rows = body.data.result
-        .map((r) => ({ ...Object.fromEntries(by.map((k) => [k, r.metric?.[k] ?? '?'])), lines: Math.round(Number(r.value?.[1] ?? 0)) }))
+        .map((r) => {
+          const n = Number(r.value?.[1]);
+          if (!Number.isFinite(n)) throw new LabToolError('Loki returned a count that is not a number');
+          return { ...Object.fromEntries(by.map((k) => [k, r.metric?.[k] ?? '?'])), lines: Math.round(n) };
+        })
         .sort((a, b) => b.lines - a.lines);
       const total = rows.reduce((n, r) => n + r.lines, 0);
       return {

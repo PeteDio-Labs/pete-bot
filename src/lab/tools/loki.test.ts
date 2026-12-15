@@ -129,17 +129,39 @@ describe('count_logs', () => {
       ]),
     );
     const t = countLogsTool(cfgWith(f));
-    const res = (await t.run(t.input.parse({ level: 'warning', text: 'a"b' }))) as { source: string; data: { groups: { host: string; lines: number }[] } };
-    expect(urlOf(f).searchParams.get('query')).toBe('sum by (host, level) (count_over_time({job=~".+", level="warning"} |= "a\\"b"[24h]))');
+    const res = (await t.run(t.input.parse({ level: 'warning', unit: 'pete-bot.service' }))) as { source: string; data: { groups: { host: string; lines: number }[] } };
+    expect(urlOf(f).searchParams.get('query')).toBe('sum by (host, level) (count_over_time({job=~".+", unit="pete-bot.service", level="warning"}[24h]))');
     expect(res.data.groups.map((g) => g.host)).toEqual(['b', 'a']);
     expect(res.source).toContain('45 line(s) in all');
   });
   it('refuses LogQL in a filter, an unknown grouping and a window over 24 hours', () => {
     const t = countLogsTool(cfgWith(mock(async () => reply([]))));
-    for (const bad of [{ host: 'a"}' }, { group_by: ['text'] }, { since_hours: 25 }, { group_by: [] }]) expect(() => t.input.parse(bad)).toThrow();
+    for (const bad of [{ host: 'a"}' }, { group_by: ['text'] }, { since_hours: 25 }, { group_by: [] }, { text: 'password' }]) expect(() => t.input.parse(bad)).toThrow();
   });
   it('throws when Loki fails, so a failed read is never an empty count', async () => {
     const t = countLogsTool(cfgWith(mock(async () => new Response('x', { status: 500 }))));
     await expect(t.run(t.input.parse({}))).rejects.toThrow('HTTP 500');
+  });
+});
+
+describe('count_logs limits and failures', () => {
+  it('caps rows at 30, fills a missing label with ?, and uses the given window', async () => {
+    const many = Array.from({ length: 40 }, (_, k) => ({ metric: { host: `h${k}` }, value: [NOW / 1000, String(k + 1)] }));
+    const f = mock(async () => reply([...many, { metric: {}, value: [NOW / 1000, '1'] }]));
+    const t = countLogsTool(cfgWith(f));
+    const res = (await t.run(t.input.parse({ since_hours: 6, group_by: ['host'] }))) as { source: string; data: { groups: { host: string }[] } };
+    expect(res.data.groups.length).toBe(30);
+    expect(urlOf(f).searchParams.get('query')).toContain('[6h]');
+    expect(res.source).toContain('41 group(s)');
+    expect(res.source).toContain('30 shown');
+  });
+  it('throws on a non-JSON body, a non-success body and a count that is not a number', async () => {
+    const run = (r: Response) => {
+      const t = countLogsTool(cfgWith(mock(async () => r)));
+      return t.run(t.input.parse({}));
+    };
+    await expect(run(new Response('<html>', { status: 200 }))).rejects.toThrow('not JSON');
+    await expect(run(new Response(JSON.stringify({ status: 'error' }), { status: 200 }))).rejects.toThrow('success');
+    await expect(run(reply([{ metric: { host: 'a' }, value: [1, 'NaN-ish'] }]))).rejects.toThrow('not a number');
   });
 });
