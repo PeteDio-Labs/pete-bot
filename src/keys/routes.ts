@@ -16,6 +16,7 @@ import express, { Router, type Request, type Response } from 'express';
 import { KEY_ACTIONS, NAMED_ACTIONS, NAME_RE, REQUEST_ID_RE, newRequestId, type KeyAction, type KeysClient } from './client.js';
 import { parseKeyList } from './list.js';
 import type { KeysCache } from './cache.js';
+import { asyncHandler } from '../server/asyncHandler.js';
 
 export interface KeysRouteDeps {
   client: KeysClient;
@@ -63,7 +64,7 @@ export function createKeysRouter(d: KeysRouteDeps, email: (req: Request) => stri
     }
   };
 
-  r.post('/runs', express.json({ limit: '1kb', type: 'application/json' }), async (req: Request, res: Response) => {
+  r.post('/runs', express.json({ limit: '1kb', type: 'application/json' }), asyncHandler(async (req: Request, res: Response) => {
     if (!req.is('application/json')) return void res.status(415).json({ error: 'send application/json' });
     if (!sameOrigin(req)) return void res.status(403).json({ error: 'forbidden' });
     const body = (req.body ?? {}) as { action?: unknown; name?: unknown };
@@ -100,9 +101,9 @@ export function createKeysRouter(d: KeysRouteDeps, email: (req: Request) => stri
       d.log?.(`keys ${action} failed: ${(err as Error).message.slice(0, 120)}`);
       res.status(502).json({ error: `keys.yml was not started: ${(err as Error).message.slice(0, 120)}` });
     }
-  });
+  }));
 
-  r.get('/runs/:id', async (req: Request, res: Response) => {
+  r.get('/runs/:id', asyncHandler(async (req: Request, res: Response) => {
     const id = String(req.params.id);
     if (!REQUEST_ID_RE.test(id)) return void res.status(400).json({ error: 'bad request id' });
     const asked = req.query.action;
@@ -131,7 +132,7 @@ export function createKeysRouter(d: KeysRouteDeps, email: (req: Request) => stri
     } catch (err) {
       res.status(502).json({ error: `GitHub could not be read: ${(err as Error).message.slice(0, 120)}` });
     }
-  });
+  }));
 
   return r;
 }

@@ -17,10 +17,7 @@ export default tseslint.config(
     },
     rules: {
       '@typescript-eslint/no-floating-promises': 'error',
-      // `checksVoidReturn.arguments` stays off: 13 Express 4 handlers are `async` and Express 4
-      // drops their rejections. Wrapping them is a follow-up; the conditional and spread checks
-      // stay on.
-      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: { arguments: false } }]
+      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: { arguments: true } }]
     }
   },
   {

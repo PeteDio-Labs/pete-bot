@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { getMetrics } from './index.js';
 import { logger } from '../utils/index.js';
+import { describeError } from '../server/asyncHandler.js';
 
 let server: http.Server | null = null;
 
@@ -42,7 +43,13 @@ export async function startMetricsServer(port: number): Promise<http.Server> {
   }
 
   const app = getMetricsApp();
-  server = http.createServer(app);
+  server = http.createServer((req, res) => {
+    app(req, res).catch((err: unknown) => {
+      logger.error(`metrics request threw: ${describeError(err)}`);
+      if (!res.headersSent) res.statusCode = 500;
+      res.end();
+    });
+  });
 
   return new Promise((resolve, reject) => {
     if (!server) {
