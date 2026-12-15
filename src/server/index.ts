@@ -32,6 +32,7 @@ import { codexReviewHandler } from './routes/codexReview.js';
 import { size as openIncidents, heldCount } from './alertStore.js';
 import { deskHealth } from '../desk/index.js';
 import { reportsHealth, weeklyHealth } from '../reports/index.js';
+import { asyncHandler } from './asyncHandler.js';
 
 let server: Server | null = null;
 
@@ -80,17 +81,17 @@ export function createApp(client: Client): Express {
   // route it posts to. The handler checks a bearer token itself. Keep it off the
   // `hmac` chain deliberately; do not "fix" this by adding hmac and wondering why
   // Kuma 401s.
-  app.post('/v1/alert', createAlertHandler(client, undefined, undefined, triagerFromEnv()));
+  app.post('/v1/alert', asyncHandler(createAlertHandler(client, undefined, undefined, triagerFromEnv())));
 
   // ── Free-text notify, same bearer as /v1/alert (PET-579) ─────────
-  app.post('/v1/notify', createNotifyHandler(client, reportsDmOn() ? undefined : keepNotifyReport));
+  app.post('/v1/notify', asyncHandler(createNotifyHandler(client, reportsDmOn() ? undefined : keepNotifyReport)));
 
   // ── The hub: severity in, ID and record out, a DM only for a page ─
-  app.post('/v1/post', createPostHandler(discordPoster(client, config.discord.ownerUserId)));
+  app.post('/v1/post', asyncHandler(createPostHandler(discordPoster(client, config.discord.ownerUserId))));
 
   // ── Second-opinion Codex review for a thread, via Pulse ──────
-  app.post('/v1/codex-review', codexReviewHandler());
-  app.get('/v1/codex-review', codexReviewHandler());
+  app.post('/v1/codex-review', asyncHandler(codexReviewHandler()));
+  app.get('/v1/codex-review', asyncHandler(codexReviewHandler()));
 
   app.use((req, res) => {
     res.status(404).json({ error: 'not_found', path: req.path });

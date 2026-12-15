@@ -22,6 +22,7 @@ import { discordBotUp, discordWebsocketLatency } from './metrics/index.js';
 import { logger } from './utils/index.js';
 import { startDesk } from './desk/index.js';
 import { startReports } from './reports/index.js';
+import { logRejection } from './server/asyncHandler.js';
 import packageJson from '../package.json' with { type: 'json' };
 
 const VERSION = packageJson.version;
@@ -36,7 +37,7 @@ const client = new Client({
   partials: [Partials.Channel],
 });
 
-client.once('clientReady', async () => {
+const onClientReady = async (): Promise<void> => {
   logger.info(`Pete Bot v${VERSION} logged in as ${client.user?.tag}`);
   discordBotUp.set(1);
 
@@ -51,6 +52,9 @@ client.once('clientReady', async () => {
   startReports(client, config.discord.ownerUserId);
 
   logger.info(`Pete Bot v${VERSION} ready — /status, /update, and /v1/alert`);
+};
+client.once('clientReady', () => {
+  onClientReady().catch(logRejection('clientReady'));
 });
 
 client.on('disconnect', () => {
@@ -63,7 +67,10 @@ client.on('error', (error) => {
   discordBotUp.set(0);
 });
 
-client.on('interactionCreate', createInteractionHandler());
+const onInteraction = createInteractionHandler();
+client.on('interactionCreate', (interaction) => {
+  onInteraction(interaction).catch(logRejection('interactionCreate'));
+});
 
 // The media assistant answers the owner's DMs only when MEDIA_CHAT=on (PET-869).
 if (config.media.chatEnabled) {

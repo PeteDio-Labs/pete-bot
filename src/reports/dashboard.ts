@@ -25,6 +25,7 @@ import type { Ledger } from './ledger.js';
 import type { KeysCache } from '../keys/cache.js';
 import { createKeysRouter, type KeysRouteDeps } from '../keys/routes.js';
 import { WEEKLY_MODEL, type Summarize, type WeekRecord, type WeekStore, type WeeklyRunner } from './weekly.js';
+import { asyncHandler } from '../server/asyncHandler.js';
 
 export interface DashboardDeps {
   store: WeekStore;
@@ -101,7 +102,7 @@ export function createDashboardApp(d: DashboardDeps): Express {
     next();
   });
 
-  app.use(async (req, res, next) => {
+  app.use(asyncHandler(async (req, res, next) => {
     const access = await d.verify(req.header('cf-access-jwt-assertion') ?? null);
     if (!access.ok) {
       d.log?.(`dashboard refused: ${access.reason}`);
@@ -116,7 +117,7 @@ export function createDashboardApp(d: DashboardDeps): Express {
     }
     res.locals.email = access.email;
     next();
-  });
+  }));
 
   if (d.keys) app.use('/api/keys', createKeysRouter(d.keys, (req) => (req.res?.locals.email as string | undefined)));
 
@@ -137,7 +138,7 @@ export function createDashboardApp(d: DashboardDeps): Express {
   });
 
   let generating = false;
-  app.post('/api/weeks/:week/summary', express.json({ limit: '2kb', type: 'application/json' }), async (req, res) => {
+  app.post('/api/weeks/:week/summary', express.json({ limit: '2kb', type: 'application/json' }), asyncHandler(async (req, res) => {
     // A cross-site form cannot send this content type without a CORS preflight, which this app never answers.
     if (!req.is('application/json')) {
       res.status(415).json({ error: 'send application/json' });
@@ -149,7 +150,7 @@ export function createDashboardApp(d: DashboardDeps): Express {
     }
     let started = false;
     try {
-      const rec = d.store.get(req.params.week);
+      const rec = d.store.get(req.params.week ?? '');
       if (!rec) {
         res.status(404).json({ error: 'no such week' });
         return;
@@ -201,9 +202,9 @@ export function createDashboardApp(d: DashboardDeps): Express {
     } finally {
       if (started) generating = false;
     }
-  });
+  }));
 
-  app.get('/api/dashboard', async (_req, res) => {
+  app.get('/api/dashboard', asyncHandler(async (_req, res) => {
     try {
       const now = new Date();
       // The key list goes only to a person /api/keys would also serve: the feed passes the general Access check, the keys API the admin list.
@@ -213,7 +214,7 @@ export function createDashboardApp(d: DashboardDeps): Express {
     } catch (err) {
       res.status(500).json({ error: `cannot build the feed: ${(err as Error).message.slice(0, 120)}` });
     }
-  });
+  }));
 
   app.get('/api/reports', (_req, res) => {
     try {
