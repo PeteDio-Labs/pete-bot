@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildCveReport, buildFindings, buildQueries, compareVersions, cvss3Score, isActionable, isFileable, orderForFetch, parseSnapshot, runCveCheck, toAdvisory, upgradeHint as upgradeHintText, type InventorySnapshot } from './cve.js';
+import { buildCvePage, buildCveReport, buildFindings, buildQueries, compareVersions, cvss3Score, isActionable, isFileable, orderForFetch, parseSnapshot, runCveCheck, toAdvisory, upgradeHint as upgradeHintText, type InventorySnapshot } from './cve.js';
 import { dueReports } from './schedule.js';
 import { PlaneHttpError } from './plane.js';
 import { ReportRunner } from './runner.js';
@@ -125,6 +125,13 @@ describe('fixed versions', () => {
     expect(isActionable(f)).toBe(true);
     expect(isFileable(f)).toBe(false);
   });
+  it('does not page an unfixed exploited advisory that Debian rates unimportant', () => {
+    const old = toAdvisory({ id: 'DEBIAN-CVE-2007-2243', aliases: ['CVE-2007-2243'], affected: [{ package: { name: 'p', ecosystem: 'Debian:12' }, ecosystem_specific: { urgency: 'unimportant' }, ranges: [{ events: [{ introduced: '0' }] }] }] });
+    const f = buildFindings([{ query: q, ids: ['DEBIAN-CVE-2007-2243'] }], new Map([['DEBIAN-CVE-2007-2243', old]]), new Set(['CVE-2007-2243']))[0]!;
+    expect(f.unfixed).toEqual(['DEBIAN-CVE-2007-2243']);
+    expect(f.kevUnfixed).toBe(false);
+    expect(isActionable(f)).toBe(false);
+  });
   it('drops an unfixed advisory whose CVE another advisory fixes', () => {
     const f = buildFindings([{ query: q, ids: ['A', 'B'] }], new Map([['A', adv('A', ['3.0.2-1'], 'CVE-2026-1')], ['B', adv('B', [], 'CVE-2026-1')]]), new Set(['CVE-2026-1']))[0]!;
     expect(f.unfixed).toEqual([]);
@@ -156,6 +163,29 @@ describe('parseSnapshot', () => {
   it('rejects a snapshot that is not JSON or has the wrong shape', () => {
     expect(() => parseSnapshot('nope')).toThrow('not JSON');
     expect(() => parseSnapshot('{"hosts":[]}')).toThrow('wrong shape');
+  });
+});
+
+describe('buildCvePage', () => {
+  it('is null on a day with no exploited finding and a fresh inventory', async () => {
+    const clean = snap({ hosts: [{ ...snap().hosts[0]!, packages: [{ name: 'curl', version: '7.88.0-1', sourceVersion: '7.88.0-1' }] }] });
+    expect(buildCvePage(await runCveCheck(clean, NOW, feeds()), '2026-10-27')).toBeNull();
+  });
+  it('is short, names the exploited finding and points to the dashboard', async () => {
+    const text = buildCvePage(await runCveCheck(snap(), NOW, feeds()), '2026-10-27')!;
+    expect(text).toContain('1 exploited');
+    expect(text).toContain('`openssl`');
+    expect(text).toContain('dashboard CVE page');
+    expect(text).not.toContain('INCOMPLETE');
+    expect(text.split('\n').length).toBeLessThan(6);
+  });
+  it('pages when a host could not be read, so a half scan cannot look clean', async () => {
+    const clean = snap({ hosts: [{ ...snap().hosts[0]!, packages: [{ name: 'curl', version: '7.88.0-1', sourceVersion: '7.88.0-1' }] }, { name: 'pve02', ok: false, error: 'ssh timeout', packages: [], images: [], apps: [], malformedLines: 0 }] });
+    expect(buildCvePage(await runCveCheck(clean, NOW, feeds()), '2026-10-27')).toContain('pve02 unread');
+  });
+  it('does not match a NodeSource build against Debian advisories', () => {
+    const h = { ...snap().hosts[0]!, packages: [{ name: 'nodejs', version: '22.22.0-1nodesource1', sourceVersion: '22.22.0-1nodesource1' }] };
+    expect(buildQueries(snap({ hosts: [h] }))).toEqual([]);
   });
 });
 
@@ -280,10 +310,9 @@ describe('ReportRunner cve', () => {
     const r = new ReportRunner({ settings: base(p, true), github: gh, plane, sender: { send: async (t) => void sent.push(t) }, log, now: () => NOW, feedFetch: feeds() });
     await r.run('cve', { markRun: false });
     const text = sent.join('\n');
-    expect(text).toContain('Filing: on');
-    expect(text).toContain('already filed 2');
+    expect(text).toContain('Items: filed');
+    expect(text).toContain('1 not tried (daily cap)');
     expect(text).toMatch(/filed PET-\d+/);
-    expect(text).toContain('not tried, daily cap of 5 reached');
   });
   it('stops after three rejected items in a row', async () => {
     const many = snap({ hosts: [{ ...snap().hosts[0]!, packages: Array.from({ length: 6 }, (_, i) => ({ name: `p${i}`, version: `1.${i}`, source: 'openssl', sourceVersion: `1.${i}` })) }] });
@@ -303,7 +332,6 @@ describe('ReportRunner cve', () => {
     const r = new ReportRunner({ settings: base(file(), true), github: gh, plane, sender: { send: async (t) => void sent.push(t) }, log, now: () => NOW, feedFetch: feeds() });
     await r.run('cve', { markRun: false });
     expect(sent.join('\n')).toContain('could not file openssl: Error: Plane has no label "lan"; filing stopped');
-    expect(sent.join('\n')).toContain('INCOMPLETE');
   });
   it('retries a failed run in 30 minutes instead of spending the day', async () => {
     const sent: string[] = [];

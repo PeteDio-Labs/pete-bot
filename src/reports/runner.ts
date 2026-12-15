@@ -14,7 +14,7 @@ import { collectGithub, type GithubReads } from './collect.js';
 import { buildAudit } from './audit.js';
 import { buildMorning, COMMENT_ITEM_CAP, type CommentMap } from './morning.js';
 import { buildSweep } from './sweep.js';
-import { buildCveReport, FILE_CAP, snapshotFresh, isFileable, NO_FILING, readSnapshot, runCveCheck, upgradeHint, type CveRun, type Filing, type Finding } from './cve.js';
+import { buildCvePage, FILE_CAP, snapshotFresh, isFileable, NO_FILING, readSnapshot, runCveCheck, upgradeHint, type CveRun, type Filing, type Finding } from './cve.js';
 import { PlaneClient, PlaneHttpError, type CycleRead, type PlaneRead } from './plane.js';
 import { dueReports, localTime } from './schedule.js';
 import { REPORT_NAMES, type ReportName, type ReportSettings } from './settings.js';
@@ -312,7 +312,7 @@ export class ReportRunner {
       } catch (err) {
         this.d.log.warn(`[Reports] could not store the cve record for the dashboard: ${String(err).slice(0, 160)}`);
       }
-      return buildCveReport(run, localTime(at).date, await this.fileFindings(run));
+      return buildCvePage(run, localTime(at).date, await this.fileFindings(run));
     }
     const plane: PlaneRead = this.d.plane ? await this.d.plane.read() : { ok: false, error: 'PLANE_API_KEY is empty on this host' };
     const repos = await collectGithub(this.d.github, s.org, s.repos, at);
