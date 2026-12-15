@@ -172,3 +172,67 @@ export function traceRequestTool(cfg: LokiConfig): LabTool {
     },
   };
 }
+
+export const LOKI_MAX_HOURS = 24;
+export const LOKI_COUNT_ROWS = 30;
+const GROUPS = ['host', 'unit', 'level', 'app', 'stack', 'job'] as const;
+
+/**
+ * count_logs: how many lines, grouped by label, over up to 24 hours. It finds where the volume is
+ * (warning spam) before you read lines with query_logs. The caller never writes LogQL: every filter is
+ * validated, the grouping is an enum, and at most LOKI_COUNT_ROWS groups return, largest first.
+ */
+export function countLogsTool(cfg: LokiConfig): LabTool {
+  const input = z.strictObject({
+    host: z.string().regex(HOST, 'a host label such as media-dash-237').optional().describe('Host label, such as media-dash-237'),
+    unit: z.string().regex(UNIT, 'a systemd unit such as pete-bot.service').optional().describe('systemd unit'),
+    stack: z.string().regex(LABEL, 'a stack label such as media').optional().describe('Group label, such as media'),
+    app: z.string().regex(LABEL, 'an app label such as sonarr').optional().describe('App inside a stack, such as sonarr'),
+    level: z.enum(['emerg', 'alert', 'crit', 'err', 'error', 'warning', 'notice', 'info', 'debug']).optional().describe('Level label'),
+    group_by: z.array(z.enum(GROUPS)).min(1).max(4).optional().describe('Labels to group by, default host and level'),
+    since_hours: z.number().int().min(1).max(LOKI_MAX_HOURS).optional().describe('How far back, default 24, at most 24'),
+  });
+  return {
+    name: 'count_logs',
+    description:
+      'Count log lines in Loki grouped by host, unit, level, app, stack or job over up to 24 hours, largest first (30 groups at most). ' +
+      'Use it to find which services emit the most warnings or errors, then read the lines with query_logs. Most hosts ship only warnings and above, so a count is a volume of shipped lines, not of everything logged; read `source` for what was examined.',
+    input,
+    async run(i: z.infer<typeof input>) {
+      const sel = ['job=~".+"'];
+      if (i.host) sel.push(`host="${i.host}"`);
+      if (i.unit) sel.push(`unit="${literal(i.unit)}"`);
+      if (i.stack) sel.push(`stack="${i.stack}"`);
+      if (i.app) sel.push(`app="${i.app}"`);
+      if (i.level) sel.push(`level="${i.level}"`);
+      const by = [...new Set(i.group_by ?? ['host', 'level'])];
+      const hours = i.since_hours ?? LOKI_MAX_HOURS;
+      const inner = `{${sel.join(', ')}}`;
+      const logql = `sum by (${by.join(', ')}) (count_over_time(${inner}[${hours}h]))`;
+      const url = new URL('/loki/api/v1/query', cfg.baseUrl);
+      url.searchParams.set('query', logql);
+      url.searchParams.set('time', String(Math.floor((cfg.now ?? Date.now)() / 1000)));
+      const res = await fetchWithTimeout(cfg.fetch ?? fetch, url.toString(), { method: 'GET', redirect: 'error' }, cfg.timeoutMs ?? 30_000, 'Loki');
+      if (!res.ok) throw new LabToolError(`Loki answered HTTP ${res.status}`);
+      let body: { status?: string; data?: { result?: { metric?: Record<string, string>; value?: [number, string] }[] } };
+      try {
+        body = (await res.json()) as typeof body;
+      } catch {
+        throw new LabToolError('Loki answered with a body that is not JSON');
+      }
+      if (body.status !== 'success' || !Array.isArray(body.data?.result)) throw new LabToolError('Loki answered without a success result');
+      const rows = body.data.result
+        .map((r) => {
+          const n = Number(r.value?.[1]);
+          if (!Number.isFinite(n)) throw new LabToolError('Loki returned a count that is not a number');
+          return { ...Object.fromEntries(by.map((k) => [k, r.metric?.[k] ?? '?'])), lines: Math.round(n) };
+        })
+        .sort((a, b) => b.lines - a.lines);
+      const total = rows.reduce((n, r) => n + r.lines, 0);
+      return {
+        source: `Loki instant query over the last ${hours} h: ${rows.length} group(s) by ${by.join(', ')}, ${total} line(s) in all, ${Math.min(rows.length, LOKI_COUNT_ROWS)} shown, largest first; selector ${inner}; streams without a job label are not counted`,
+        data: { groups: rows.slice(0, LOKI_COUNT_ROWS) },
+      };
+    },
+  };
+}
