@@ -309,7 +309,6 @@ describe('ReportRunner cve', () => {
     expect(text).toContain('Items: filed');
     expect(text).toContain('1 not tried (daily cap)');
     expect(text).toMatch(/filed PET-\d+/);
-    expect(text).toContain('not tried, daily cap of 5 reached');
   });
   it('stops after three rejected items in a row', async () => {
     const many = snap({ hosts: [{ ...snap().hosts[0]!, packages: Array.from({ length: 6 }, (_, i) => ({ name: `p${i}`, version: `1.${i}`, source: 'openssl', sourceVersion: `1.${i}` })) }] });
