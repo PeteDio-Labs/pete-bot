@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { LOKI_LINE_CHARS, LOKI_MAX_LINES, LOKI_RESULT_BYTES, queryLogsTool, traceRequestTool } from './loki.js';
+import { countLogsTool, LOKI_LINE_CHARS, LOKI_MAX_LINES, LOKI_RESULT_BYTES, queryLogsTool, traceRequestTool } from './loki.js';
 import { inputJsonSchema } from '../../mcp-kit/tool.js';
 
 const NOW = 1_800_000_000_000;
@@ -117,5 +117,29 @@ describe('trace_request', () => {
   it('refuses a request ID with LogQL in it', () => {
     const t = traceRequestTool(cfgWith(mock()));
     expect(() => t.input.parse({ request_id: 'abcd1234"} |= "x' })).toThrow();
+  });
+});
+
+describe('count_logs', () => {
+  it('builds a grouped count itself, sorts largest first and states the total', async () => {
+    const f = mock(async () =>
+      reply([
+        { metric: { host: 'a', level: 'warning' }, value: [NOW / 1000, '5'] },
+        { metric: { host: 'b', level: 'err' }, value: [NOW / 1000, '40'] },
+      ]),
+    );
+    const t = countLogsTool(cfgWith(f));
+    const res = (await t.run(t.input.parse({ level: 'warning', text: 'a"b' }))) as { source: string; data: { groups: { host: string; lines: number }[] } };
+    expect(urlOf(f).searchParams.get('query')).toBe('sum by (host, level) (count_over_time({job=~".+", level="warning"} |= "a\\"b"[24h]))');
+    expect(res.data.groups.map((g) => g.host)).toEqual(['b', 'a']);
+    expect(res.source).toContain('45 line(s) in all');
+  });
+  it('refuses LogQL in a filter, an unknown grouping and a window over 24 hours', () => {
+    const t = countLogsTool(cfgWith(mock(async () => reply([]))));
+    for (const bad of [{ host: 'a"}' }, { group_by: ['text'] }, { since_hours: 25 }, { group_by: [] }]) expect(() => t.input.parse(bad)).toThrow();
+  });
+  it('throws when Loki fails, so a failed read is never an empty count', async () => {
+    const t = countLogsTool(cfgWith(mock(async () => new Response('x', { status: 500 }))));
+    await expect(t.run(t.input.parse({}))).rejects.toThrow('HTTP 500');
   });
 });
