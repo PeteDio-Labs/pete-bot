@@ -100,6 +100,8 @@ const ecosystemOf = (h: HostInventory): string | null => {
   return h.os && DEBIAN_LIKE.has(h.os.id) && major ? `Debian:${major}` : null;
 };
 
+const THIRD_PARTY = /nodesource/i;
+
 /** The OSV queries for the hosts the collector read, deduplicated across hosts. */
 export function buildQueries(snap: InventorySnapshot): Query[] {
   const map = new Map<string, Query>();
@@ -115,7 +117,11 @@ export function buildQueries(snap: InventorySnapshot): Query[] {
     const eco = ecosystemOf(h);
     if (eco) {
       // OSV matches a Debian source package by its source version, which differs from the binary version.
-      for (const p of h.packages) add(eco, (p.source || p.name).split(' ')[0]!, p.sourceVersion || p.version, h.name, p.name);
+      for (const p of h.packages) {
+        // A NodeSource build is not Debian's package: Debian's advisories describe Debian's own nodejs, so they say nothing about it.
+        if (THIRD_PARTY.test(p.version)) continue;
+        add(eco, (p.source || p.name).split(' ')[0]!, p.sourceVersion || p.version, h.name, p.name);
+      }
     }
     // An app on a host the matcher could not read is not matched either, so the host stays unscanned.
     if (eco && h.packages.length > 0) for (const a of h.apps) add(a.ecosystem, a.package, a.version, h.name, a.name);
@@ -168,7 +174,7 @@ interface OsvVuln {
   summary?: string;
   severity?: { type?: string; score?: string }[];
   database_specific?: { severity?: string };
-  affected?: { package?: { name?: string; ecosystem?: string }; ranges?: { events?: { introduced?: string; fixed?: string }[] }[] }[];
+  affected?: { package?: { name?: string; ecosystem?: string }; ecosystem_specific?: { urgency?: string }; ranges?: { events?: { introduced?: string; fixed?: string }[] }[] }[];
 }
 
 export interface FixRange {
@@ -183,6 +189,8 @@ export interface Advisory {
   severity: 'CRITICAL' | 'HIGH' | 'MODERATE' | 'LOW' | 'unrated';
   /** The affected ranges per `ecosystem|package`: introduced (inclusive) and fixed (exclusive). */
   fixed: Map<string, FixRange[]>;
+  /** `ecosystem|package` keys that Debian rates `unimportant`: listed as unfixed, but Debian does not treat them as a flaw to fix. */
+  unimportant: Set<string>;
 }
 
 /** The order of one dpkg version part: letters sort before the end of the string, `~` before everything. */
@@ -270,9 +278,11 @@ function severityOf(v: OsvVuln): Advisory['severity'] {
 
 export function toAdvisory(v: OsvVuln): Advisory {
   const fixed = new Map<string, FixRange[]>();
+  const unimportant = new Set<string>();
   for (const a of v.affected ?? []) {
     if (!a.package?.name || !a.package.ecosystem) continue;
     const key = `${a.package.ecosystem}|${a.package.name}`;
+    if ((a.ecosystem_specific?.urgency ?? '').toLowerCase() === 'unimportant') unimportant.add(key);
     // Keep each range's bounds: a branch fixed at 2.3 says nothing about an install at 1.2.
     for (const r of a.ranges ?? []) {
       let introduced = '0';
@@ -288,6 +298,7 @@ export function toAdvisory(v: OsvVuln): Advisory {
     summary: v.summary ?? '',
     severity: severityOf(v),
     fixed,
+    unimportant,
   };
 }
 
@@ -417,7 +428,8 @@ export function buildFindings(matches: OsvMatch[], advisories: Map<string, Advis
     });
     const open = f.unfixed.map((id) => pending.get(id)!);
     // An exploited advisory with no fix is open only when a CVE of it no fixed advisory covers.
-    const exploited = (a: Advisory): boolean => a.cves.some((c) => f.kevCves.includes(c) && !covered.has(`${f.key}\u0000${c}`));
+    // Debian rates some old KEV entries `unimportant` and never fixes them: they stay in the "no fix" count, not on the page.
+    const exploited = (a: Advisory): boolean => !a.unimportant.has(`${f.ecosystem}|${f.package}`) && a.cves.some((c) => f.kevCves.includes(c) && !covered.has(`${f.key}\u0000${c}`));
     f.kevUnfixed = open.some(exploited);
     f.unfixed.sort((a, b) => Number(exploited(pending.get(b)!)) - Number(exploited(pending.get(a)!)));
   }
@@ -494,6 +506,8 @@ export async function runCveCheck(snapshot: InventorySnapshot, now: Date, f: Fet
   for (const h of readHosts) if (h.imagesError) inventoryGaps.push(`${h.name}: the image list could not be read (${clip(h.imagesError, 80)})`);
   for (const h of readHosts) if (h.malformedLines > 0) inventoryGaps.push(`${h.name}: ${h.malformedLines} package lines could not be read, so those packages were not matched`);
   if (failed.length) advisoryGaps.push(`${failed.length} advisories could not be fetched (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ', …' : ''})`);
+  const thirdParty = readHosts.reduce((n, h) => n + h.packages.filter((p) => THIRD_PARTY.test(p.version)).length, 0);
+  if (thirdParty) inventoryGaps.push(`${thirdParty} NodeSource packages were not matched: Debian advisories do not describe NodeSource builds`);
   if (skipped) advisoryGaps.push(`${skipped} advisories were not fetched because the daily cap is ${DETAIL_CAP} (advisories whose id names a KEV entry went first)`);
   return {
     snapshot,
@@ -530,6 +544,32 @@ export interface Filing {
 
 export const NO_FILING: Filing = { enabled: false, created: [], existing: 0, overCap: 0, gaps: [] };
 const GAP_LINES = 10;
+
+/**
+ * The Discord text. Null means nothing needs Pedro, so nothing is sent: the dashboard CVE page
+ * holds the full record (examined counts, gaps, every finding) from the same run. A page needs a
+ * real exploited finding, or an inventory too old to trust.
+ */
+export function buildCvePage(run: CveRun, day: string, filing: Filing = NO_FILING): string | null {
+  const exploited = run.findings.filter((x) => x.kev || x.kevUnfixed);
+  const stale = run.snapshotAgeHours > STALE_SNAPSHOT_HOURS;
+  // A feed that failed cannot say "none exploited", so it pages like a finding.
+  if (exploited.length === 0 && !stale && !run.kevError) return null;
+  const lines = [`**CVE check ${day}: ${exploited.length} exploited**`];
+  if (run.kevError) lines.push(`${run.kevError}, so nothing is marked as exploited.`);
+  for (const x of exploited.slice(0, 5)) {
+    const hosts = x.hosts.length > 3 ? `${x.hosts.slice(0, 3).join(', ')} +${x.hosts.length - 3}` : x.hosts.join(', ');
+    lines.push(`- \`${x.package}\` on ${hosts}: ${x.kevCves[0] ?? x.cves[0] ?? x.advisories[0]}. ${upgradeHint(x)}`);
+  }
+  if (exploited.length > 5) lines.push(`- … ${exploited.length - 5} more`);
+  if (stale) lines.push(`Inventory is ${Math.round(run.snapshotAgeHours / 24)} days old, so this may be out of date.`);
+  if (filing.enabled && (filing.created.length || filing.gaps.length || filing.overCap)) {
+    const parts = [filing.created.length ? `filed ${filing.created.join(', ')}` : null, filing.overCap ? `${filing.overCap} not tried (daily cap)` : null, ...filing.gaps].filter(Boolean);
+    lines.push(`Items: ${parts.join('; ')}.`);
+  }
+  lines.push('Full list: dashboard CVE page.');
+  return lines.join('\n');
+}
 
 export function buildCveReport(run: CveRun, day: string, filing: Filing = NO_FILING): string {
   const actionable = run.findings.filter(isActionable);
