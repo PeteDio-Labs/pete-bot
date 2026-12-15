@@ -28,7 +28,9 @@ export function asyncHandler(
     Promise.resolve()
       .then(() => fn(req, res, next))
       .catch((err: unknown) => {
-        logger.error(`${req.method} ${req.path} threw: ${describeError(err)}`);
+        // The route pattern, never req.path: a path can carry a caller's own segment.
+        const route = typeof req.route?.path === 'string' ? req.route.path : 'middleware';
+        logger.error(`${req.method} ${route} threw: ${describeError(err)}`);
         if (!res.headersSent) res.status(500).json({ error: 'internal error' });
         else res.end();
       });
