@@ -36,6 +36,9 @@ describe('LAB_MACHINE', () => {
     expect(loadLabConfig({ ...env, LAB_MACHINE: 'shadow' }, read).machine).toBe('shadow');
     expect(loadLabConfig({ ...env, LAB_MACHINE: 'on' }, read).machine).toBe('on');
     expect(() => loadLabConfig({ ...env, LAB_MACHINE: 'maybe' }, read)).toThrow();
+    expect(loadLabConfig(env, read).skillAlert).toBe('off');
+    expect(loadLabConfig({ ...env, LAB_SKILL_ALERT: 'on' }, read).skillAlert).toBe('on');
+    expect(() => loadLabConfig({ ...env, LAB_SKILL_ALERT: 'shadow' }, read)).toThrow();
   });
 
   it('off: the original loop answers and the machine never plans', async () => {
