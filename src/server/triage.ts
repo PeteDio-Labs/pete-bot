@@ -22,8 +22,10 @@ export interface TriageResult {
   act: boolean;
   why: string;
   step: string;
-  /** Set to `hosted` when the hosted fallback wrote the hint. Absent means the local model did. */
-  by?: 'hosted';
+  /** `hosted` when the hosted fallback wrote the hint, `reads` when code built it from Pulse's reads with no model. Absent means the local model did. */
+  by?: 'hosted' | 'reads';
+  /** What Pulse read before the hint was written, one line per read. Set only by the alert skill. */
+  evidence?: string[];
 }
 
 export type Triager = (input: TriageInput) => Promise<TriageResult | null>;
@@ -157,7 +159,50 @@ export function gatewayTriager(g: GatewaySettings, s: TriageSettings, direct: Tr
 /** The line added under a DOWN. Null when triage says no action: the plain DM stands. */
 export function triageNote(r: TriageResult | null): string | undefined {
   if (!r || !r.act) return undefined;
-  return `**Suggested by the ${r.by === 'hosted' ? 'hosted' : 'local'} model (unverified):** ${r.step}\nWhy: ${r.why}`;
+  const lead = r.by === 'reads' ? '**From the lab reads, no model:**' : `**Suggested by the ${r.by === 'hosted' ? 'hosted' : 'local'} model (unverified):**`;
+  // The read lines come from Pulse's tools. They are capped and stripped like the model's words.
+  const read = (r.evidence ?? []).slice(0, MAX_EVIDENCE_LINES).map((e) => cap(e, 100)).filter(Boolean);
+  return `${lead} ${r.step}\nWhy: ${r.why}${read.length ? `\nRead: ${read.join('; ')}` : ''}`;
+}
+
+const MAX_EVIDENCE_LINES = 3;
+
+export interface SkillSettings {
+  /** Pulse on this host, such as http://127.0.0.1:3016. */
+  url: string;
+  token: string;
+  timeoutMs: number;
+}
+
+/**
+ * Triage through Pulse's alert skill (PET-995): Pulse reads the monitors, the guest and the last changes, and
+ * the model words a cause from that evidence. Anything but a usable answer goes to `fallback`, the triager that
+ * ran before the skill existed, so turning the skill on can add evidence to a hint and never costs one.
+ *
+ * Only the monitor name and the probe message cross, with the ask bearer, to this host's own Pulse.
+ */
+export function skillTriager(s: SkillSettings, fallback: Triager, fetchImpl: typeof fetch = fetch, warn: (m: string) => void = console.warn): Triager {
+  return async ({ monitor, detail }) => {
+    try {
+      const res = await fetchImpl(`${s.url}/v1/skill/alert`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ monitor: monitor.slice(0, 200), detail: detail.slice(0, 2000) }),
+        signal: AbortSignal.timeout(s.timeoutMs),
+        redirect: 'error',
+      });
+      if (!res.ok) throw new Error(`Pulse answered HTTP ${res.status}`);
+      const body = (await res.json()) as { result?: unknown; by?: unknown; evidence?: unknown };
+      // The same parse as a model reply: three fields, capped and stripped. `by: none` carries no result.
+      const r = body.result ? parseTriage(JSON.stringify(body.result)) : null;
+      if (!r) throw new Error(`Pulse had no hint (by ${typeof body.by === 'string' ? body.by.slice(0, 12) : 'unknown'})`);
+      const evidence = Array.isArray(body.evidence) ? body.evidence.filter((e): e is string => typeof e === 'string') : [];
+      return { ...r, evidence, ...(body.by === 'template' ? { by: 'reads' as const } : {}) };
+    } catch (err) {
+      warn(`triage: the alert skill gave no hint (${err instanceof Error ? err.message : String(err)}); using the triage behind it`);
+      return fallback({ monitor, detail });
+    }
+  };
 }
 
 /** 4 s by default. A bad or out-of-range value falls back to the default, so a typo cannot disable every call. */
@@ -184,17 +229,29 @@ export function limited(t: Triager, max = 2): Triager {
 }
 
 /**
- * Off unless TRIAGE_OLLAMA_URL names an Ollama server. With LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN both set,
+ * Off unless TRIAGE_OLLAMA_URL names an Ollama server. TRIAGE_SKILL=on with LAB_ASK_TOKEN set asks Pulse's alert skill first. With LLM_GATEWAY_URL and LLM_GATEWAY_TOKEN both set,
  * calls go through the model gateway and Ollama direct is only the fallback for an unreachable gateway.
  * TRIAGE_HOSTED_FALLBACK=haiku adds the hosted fallback for a local model that failed at the gateway.
  */
-export function triagerFromEnv(env: Record<string, string | undefined> = process.env): Triager | null {
+export function triagerFromEnv(env: Record<string, string | undefined> = process.env, fetchImpl: typeof fetch = fetch, warn: (m: string) => void = console.warn): Triager | null {
+  // TRIAGE_SKILL=on asks Pulse's alert skill first. It needs the ask bearer, and says so when it has none.
+  const token = (env.LAB_ASK_TOKEN ?? '').trim();
+  const wanted = (env.TRIAGE_SKILL ?? '').trim().toLowerCase() === 'on';
+  if (wanted && !token) warn('triage: TRIAGE_SKILL is on but LAB_ASK_TOKEN is empty, so the alert skill is off');
+  const skill = wanted && token ? { url: ((env.LAB_AGENT_URL ?? '').trim() || 'http://127.0.0.1:3016').replace(/\/+$/, ''), token, timeoutMs: SKILL_TIMEOUT_MS } : null;
   const url = (env.TRIAGE_OLLAMA_URL ?? '').trim().replace(/\/+$/, '');
-  if (!/^https?:\/\//.test(url)) return null;
+  if (!/^https?:\/\//.test(url)) {
+    // The skill reaches the model through Pulse, so it works with no plain triage behind it. Its failure is then no hint.
+    return skill ? limited(skillTriager(skill, async () => null, fetchImpl, warn)) : null;
+  }
   const settings = { url, model: (env.TRIAGE_MODEL ?? '').trim() || 'qwen3:8b', timeoutMs: clampTimeout(env.TRIAGE_TIMEOUT_MS) };
-  const direct = ollamaTriager(settings);
+  const direct = ollamaTriager(settings, fetchImpl);
   const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
   // TRIAGE_HOSTED_FALLBACK=haiku turns the hosted fallback on. Any other value, and a missing gateway, leave it off.
   const hosted: HostedFallback | null = (env.TRIAGE_HOSTED_FALLBACK ?? '').trim().toLowerCase() === 'haiku' ? { provider: 'haiku', timeoutMs: 10_000 } : null;
-  return limited(gateway ? gatewayTriager(gateway, settings, direct, fetch, hosted) : direct);
+  const plainTriage = gateway ? gatewayTriager(gateway, settings, direct, fetchImpl, hosted) : direct;
+  return limited(skill ? skillTriager(skill, plainTriage, fetchImpl, warn) : plainTriage);
 }
+
+/** Pulse stops its alert skill at 20 s. Reflex waits a little longer, then uses plain triage. */
+export const SKILL_TIMEOUT_MS = 25_000;

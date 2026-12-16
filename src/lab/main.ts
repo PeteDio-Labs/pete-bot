@@ -230,6 +230,7 @@ const handler = createLabHandler({
   model: cfg.model,
   mediaTools,
   machine: cfg.machine,
+  skillAlert: cfg.skillAlert,
   actDownload: cfg.tracerr ? (title, season, kind) => searchMissingViaTracerr(cfg.tracerr!, title, season, { kind }) : undefined,
   actReplace: cfg.tracerr ? (title, fileId, grabId, year) => replaceMovieViaTracerr(cfg.tracerr!, title, { fileId, grabId, ...(year !== undefined ? { year } : {}) }) : undefined,
   actBlocklist: cfg.tracerr ? (title, queueIds) => blocklistViaTracerr(cfg.tracerr!, title, queueIds) : undefined,

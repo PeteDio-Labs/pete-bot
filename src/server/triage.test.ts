@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { TRIAGE_BUSY, gatewayTriager, clampTimeout, limited, ollamaTriager, parseTriage, plain, triageNote, triagerFromEnv } from './triage.js';
+import { TRIAGE_BUSY, skillTriager, gatewayTriager, clampTimeout, limited, ollamaTriager, parseTriage, plain, triageNote, triagerFromEnv } from './triage.js';
 
 const reply = (content: string) => (async () => new Response(JSON.stringify({ message: { content } }))) as unknown as typeof fetch;
 
@@ -184,5 +184,71 @@ describe('gatewayTriager hosted fallback', () => {
       globalThis.fetch = orig;
     }
     expect(seen.filter((u) => u.endsWith('/v1/ask')).length).toBe(1);
+  });
+});
+
+describe('skillTriager', () => {
+  const settings = { url: 'http://127.0.0.1:3016', token: 't'.repeat(40), timeoutMs: 1000 };
+  const fallback = async () => ({ act: true, why: 'plain why', step: 'plain step' });
+  const pulse = (status: number, body: unknown) => (async (url: string | URL | Request, init?: RequestInit) => {
+    pulse.calls.push({ url: String(url), init });
+    return new Response(JSON.stringify(body), { status });
+  }) as unknown as typeof fetch;
+  pulse.calls = [] as Array<{ url: string; init?: RequestInit }>;
+
+  test('returns the skill hint with what was read, and sends only the monitor and the message', async () => {
+    pulse.calls = [];
+    const t = skillTriager(settings, fallback, pulse(200, { result: { act: true, why: 'Guest 236 is stopped.', step: 'Start guest 236.' }, by: 'model', evidence: ['guest 236 from Proxmox', '40 monitors, 1 not up'] }), () => {});
+    const r = await t({ monitor: 'plex-gpu 236', detail: 'refused' });
+    expect(r).toMatchObject({ act: true, step: 'Start guest 236.', evidence: ['guest 236 from Proxmox', '40 monitors, 1 not up'] });
+    expect(r?.by).toBeUndefined();
+    expect(pulse.calls[0]?.url).toBe('http://127.0.0.1:3016/v1/skill/alert');
+    expect(JSON.parse(String(pulse.calls[0]?.init?.body))).toEqual({ monitor: 'plex-gpu 236', detail: 'refused' });
+    expect(triageNote(r)).toContain('Read: guest 236 from Proxmox; 40 monitors, 1 not up');
+  });
+
+  test('labels a template answer as reads with no model', async () => {
+    const t = skillTriager(settings, fallback, pulse(200, { result: { act: true, why: 'Proxmox reports guest 236 as stopped.', step: 'Find out why.' }, by: 'template', evidence: [] }), () => {});
+    const r = await t({ monitor: 'm', detail: 'd' });
+    expect(r?.by).toBe('reads');
+    expect(triageNote(r)).toStartWith('**From the lab reads, no model:**');
+    expect(triageNote(r)).not.toContain('Read:');
+  });
+
+  test('falls back to plain triage on a 404, a 429, an empty result, a bad shape and a network error', async () => {
+    const warns: string[] = [];
+    for (const f of [pulse(404, { error: 'the alert skill is off' }), pulse(429, {}), pulse(200, { result: null, by: 'none', evidence: [] }), pulse(200, { result: { act: 'yes' }, by: 'model' }), (async () => { throw new Error('ECONNREFUSED'); }) as unknown as typeof fetch]) {
+      const r = await skillTriager(settings, fallback, f, (m) => warns.push(m))({ monitor: 'm', detail: 'd' });
+      expect(r).toEqual({ act: true, why: 'plain why', step: 'plain step' });
+    }
+    expect(warns.length).toBe(5);
+  });
+
+  test('strips markup from the read lines and caps how many are shown', () => {
+    const note = triageNote({ act: true, why: 'w', step: 's', evidence: ['a @everyone [x](http://evil.test)', 'b', 'c', 'd', 'e'] });
+    expect(note).not.toContain('@');
+    expect(note).not.toContain('http');
+    expect(note).toContain('Read: ');
+    expect(note?.split('; ').length).toBe(3);
+  });
+
+  test('triagerFromEnv asks the skill only when TRIAGE_SKILL is on and the ask bearer is set, and says why it is off', async () => {
+    const hits = async (env: Record<string, string>): Promise<{ urls: string[]; warns: string[] }> => {
+      const urls: string[] = [];
+      const warns: string[] = [];
+      const f = (async (u: string | URL | Request) => { urls.push(String(u)); return new Response(JSON.stringify({ result: { act: true, why: 'w', step: 's' }, by: 'model', evidence: [], message: { content: '{"act":false,"why":"blip","step":""}' } }), { status: 200 }); }) as unknown as typeof fetch;
+      await triagerFromEnv(env, f, (m) => warns.push(m))?.({ monitor: 'm', detail: 'd' });
+      return { urls, warns };
+    };
+    const TOKEN = 'x'.repeat(40);
+    const OLLAMA = 'http://192.168.50.246:11434';
+    expect((await hits({ TRIAGE_OLLAMA_URL: OLLAMA, TRIAGE_SKILL: 'on', LAB_ASK_TOKEN: TOKEN })).urls).toEqual(['http://127.0.0.1:3016/v1/skill/alert']);
+    expect((await hits({ TRIAGE_OLLAMA_URL: OLLAMA, LAB_ASK_TOKEN: TOKEN })).urls.join(' ')).not.toContain('/v1/skill/alert');
+    const noToken = await hits({ TRIAGE_OLLAMA_URL: OLLAMA, TRIAGE_SKILL: 'on' });
+    expect(noToken.urls.join(' ')).not.toContain('/v1/skill/alert');
+    expect(noToken.warns.join(' ')).toContain('LAB_ASK_TOKEN is empty');
+    // With no Ollama URL the skill still runs, through Pulse.
+    expect((await hits({ TRIAGE_SKILL: 'on', LAB_ASK_TOKEN: TOKEN })).urls).toEqual(['http://127.0.0.1:3016/v1/skill/alert']);
+    expect(triagerFromEnv({}, fetch, () => {})).toBeNull();
   });
 });

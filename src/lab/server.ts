@@ -22,6 +22,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { runMachine, planOnly } from './machine/machine.js';
+import { alertSkill } from './machine/alertSkill.js';
+import { runSkill } from './machine/skills.js';
 import { PROPOSE_TOOL } from './tools/propose.js';
 import { currentRequestId } from '../utils/requestId.js';
 import { ask, ASK_DEADLINE_MS, MEDIA_SYSTEM_PROMPT, type AskResult, type CallModel } from './agent.js';
@@ -46,6 +48,10 @@ export interface LabServerDeps {
   deadlineMs?: number;
   /** The media assistant's tools (PET-869): tracerr and search. Absent, /v1/media/ask answers 404. */
   mediaTools?: Map<string, LabTool>;
+  /** LAB_SKILL_ALERT. Absent means off, and POST /v1/skill/alert answers 404. */
+  skillAlert?: 'off' | 'on';
+  /** Tests shorten it; production uses ALERT_SKILL_DEADLINE_MS. */
+  skillDeadlineMs?: number;
   /** LAB_MACHINE. Absent means off. */
   machine?: 'off' | 'shadow' | 'on';
   /** The confirmed subtitle search (PET-869). Absent, /v1/media/act answers 404. */
@@ -72,6 +78,9 @@ export interface LabServerDeps {
   metrics?: LabMetrics;
 }
 
+/** The reads take a few seconds and the model about one. Reflex waits a little longer than this. */
+export const ALERT_SKILL_DEADLINE_MS = 20_000;
+const AlertBody = z.object({ monitor: z.string().trim().min(1).max(200), detail: z.string().max(2000).default('') }).strict();
 const AskBody = z.object({ question: z.string().trim().min(3).max(500) }).strict();
 const MediaBody = z
   .object({
@@ -120,6 +129,7 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
   const log = deps.log ?? (() => {});
   const want = digest(deps.askToken);
   let busy = false;
+  let skillBusy = false;
   const authorized = (req: Request) => {
     const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') ?? '')?.[1] ?? '';
     return Boolean(bearer) && timingSafeEqual(digest(bearer), want);
@@ -215,6 +225,37 @@ export function createLabHandler(deps: LabServerDeps): (req: Request) => Promise
         const message = err instanceof LabToolError ? err.message : `internal error (${(err as Error)?.name ?? 'unknown'})`;
         log('media act failed', { action: 'action' in body ? body.action : 'subtitles', error: message });
         return json({ ok: false, error: message }, 502);
+      }
+    }
+
+    if (url.pathname === '/v1/skill/alert') {
+      if (deps.skillAlert !== 'on') return json({ error: 'the alert skill is off' }, 404);
+      if (req.method !== 'POST') return json({ error: 'use POST' }, 405);
+      if (!authorized(req)) return json({ error: 'unauthorized' }, 401);
+      let input: z.infer<typeof AlertBody>;
+      try {
+        const parsed = AlertBody.safeParse(await req.json());
+        if (!parsed.success) return json({ error: 'body must be {"monitor": "<1 to 200 characters>", "detail": "<at most 2000>"}' }, 400);
+        input = parsed.data;
+      } catch {
+        return json({ error: 'body is not JSON' }, 400);
+      }
+      // Its own slot, apart from the ask slot: a question in progress must not cost an alert its hint, and the gateway orders the model calls.
+      if (skillBusy) return json({ error: 'an alert is already being explained' }, 429);
+      skillBusy = true;
+      const started = Date.now();
+      try {
+        const signal = AbortSignal.any([req.signal, AbortSignal.timeout(deps.skillDeadlineMs ?? ALERT_SKILL_DEADLINE_MS)]);
+        const r = await runSkill(alertSkill, input, deps.tools, deps.callModel, deps.model, signal, ({ state, ...rest }) => log('skill state', { state, ...rest }));
+        // Lengths and names only: the monitor name and the model's words stay out of the journal.
+        log('skill alert answered', { ms: Date.now() - started, by: r.by, act: r.output?.act ?? null, tools: r.toolCalls, toolErrors: r.toolErrors, modelCalls: r.modelCalls, notes: r.notes, monitorLength: input.monitor.length, requestId: currentRequestId() });
+        return json({ result: r.output, by: r.by, evidence: r.evidence, examined: r.toolCalls.length, notes: r.notes });
+      } catch (err) {
+        const message = err instanceof ModelError ? err.message : `internal error (${(err as Error)?.name ?? 'unknown'})`;
+        log('skill alert failed', { ms: Date.now() - started, error: message });
+        return json({ error: message }, 502);
+      } finally {
+        skillBusy = false;
       }
     }
 
