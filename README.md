@@ -543,6 +543,13 @@ and installs it to media-dash-237 by running `configure-pete-bot.yml` from
 reached Discord by grepping the journal for `logged in as`, because a bad token leaves
 `/health` perfectly green.
 
+When a deploy succeeds, `mcp-portal-sync.yml` asks Cloudflare to read the lab MCP server's tool
+list again, so a tool added to `lab-agent` reaches the connector at `mcp.pdlab.dev` (PET-1055).
+It runs `scripts/mcp-portal-sync.py` from `petedio-iac` and signs in to Vault as
+`deploy-mcp-portal-sync-reflex`. A failed sync fails its own run, not the deploy. A deploy that
+leaves `lab-agent` uninstalled syncs the tools the server had before. To check without a sync,
+dispatch it with `mode=check`. To prove one tool arrived, add `expect=lab:<tool>`.
+
 ## Weekly PR report and dashboard (PET-868)
 
 Every Sunday after 22:30 Eastern, Reflex stores one record per Monday-to-Sunday week: the PRs merged across `REPORT_REPOS`, counts by repo and author, and a two-sentence focus summary from `qwen3:8b` on the Ollama LXC (246). A past week that has no record is built at the next check. Weeks before 2026-11-02 are not back-filled.
