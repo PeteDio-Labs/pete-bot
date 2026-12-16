@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { StagingState } from '../stagingClock.js';
 import { GitClone } from './git.js';
 import { dayOf, glanceTool, type GlanceConfig } from './glance.js';
+import { PlaneClient } from './plane.js';
 import { makeTestRepo, type TestRepo } from './testGit.js';
 import { callTool, LabToolError, type LabTool, type ToolResult } from './types.js';
 
@@ -79,6 +80,7 @@ describe('get_glance', () => {
     tracker: { url: 'http://127.0.0.1:3015/v1/tracker', token: 'ask', fetch: fetchOf(TRACKER) },
     vault,
     staging: () => STAGING_UP,
+    jobs: { plane: { createdTimes: async () => ['2026-12-16T03:00:00Z', '2026-12-16T04:59:00Z', '2026-12-15T04:00:00Z'] }, identifier: 'JOBS' },
     now: () => NOW,
     ...over,
   });
@@ -91,7 +93,7 @@ describe('get_glance', () => {
   it('reads five sections and leads with the tap when nothing is down', async () => {
     const seen: RequestInit[] = [];
     const out = data(await run({ tracker: { url: 'http://x/v1/tracker', token: 'ask', fetch: fetchOf(TRACKER, 200, seen) } }));
-    expect(out.source).toBe(`5 of 5 sections read; day ${DAY} America/New_York`);
+    expect(out.source).toBe(`6 of 6 sections read; day ${DAY} America/New_York`);
     expect(out.data.allSectionsRead).toBe(true);
     expect(out.data.headline).toEqual({ tone: 'act', text: 'A tap waits on you: petedio-iac: lab-action, 8h', url: 'https://github.com/x/runs/1' });
     const s = out.data.sections;
@@ -101,6 +103,8 @@ describe('get_glance', () => {
     expect(s.merged).toMatchObject({ ok: true, count: 6, complete: true });
     expect(s.threads).toMatchObject({ ok: true, read: 4, open: 1, doneToday: 1, lastDone: ['Ship the kit: glance'], stale: false });
     expect(s.staging).toMatchObject({ ok: true, state: 'up', upHours: 5 });
+    // 04:00 UTC on Dec 15 is still Dec 14 in New York, so two of the three count.
+    expect(s.jobs).toEqual({ ok: true, addedToday: 2, read: 3, project: 'JOBS' });
     // One GET, with the ask bearer, and no redirect that could carry it elsewhere.
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ method: 'GET', redirect: 'error', headers: { authorization: 'Bearer ask' } });
@@ -131,7 +135,7 @@ describe('get_glance', () => {
 
   it('reports a failed tracker read as two unread sections, not as zero', async () => {
     const out = data(await run({ tracker: { url: 'u://x', token: 'ask', fetch: fetchOf({ error: 'desk_off', detail: 'the merge desk is off' }, 503) } }));
-    expect(out.source).toContain('3 of 5 sections read (unread: needsMe, merged)');
+    expect(out.source).toContain('4 of 6 sections read (unread: needsMe, merged)');
     expect(out.data.allSectionsRead).toBe(false);
     expect(out.data.sections.needsMe).toEqual({ ok: false, error: 'Reflex tracker answered HTTP 503: the merge desk is off' });
     expect(out.data.headline.tone).toBe('unknown');
@@ -158,11 +162,33 @@ describe('get_glance', () => {
   it('throws when every source failed', async () => {
     const empty = await makeTestRepo();
     const r = await callTool(
-      glanceTool(cfg({ overview: overview(new LabToolError('every source failed')), tracker: null, vault: new GitClone('petedio-vault', empty.clone), staging: () => null })),
+      glanceTool(cfg({ overview: overview(new LabToolError('every source failed')), tracker: null, vault: new GitClone('petedio-vault', empty.clone), staging: () => null, jobs: null })),
       {},
     );
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toContain('every source failed');
+  });
+});
+
+describe('get_glance jobs', () => {
+  it('reports a failed Plane read as unread and reads Plane once in ten minutes', async () => {
+    const repo = await makeTestRepo();
+    await repo.commit({ 'Claude/threads/t.md': note('open', '', 'T') }, 'n');
+    let reads = 0;
+    let clock = NOW;
+    let fail = true;
+    const tool = glanceTool({
+      overview: overview(UP), ignoreVmids: [249], tracker: null, vault: new GitClone('petedio-vault', repo.clone), staging: () => STAGING_UP, now: () => clock,
+      jobs: { identifier: 'JOBS', plane: { createdTimes: async () => { reads += 1; if (fail) throw new LabToolError('Project JOBS is not readable here'); return ['2026-12-16T03:00:00Z']; } } },
+    });
+    expect(data(await callTool(tool, {})).data.sections.jobs).toEqual({ ok: false, error: 'Project JOBS is not readable here' });
+    fail = false;
+    expect(data(await callTool(tool, {})).data.sections.jobs).toMatchObject({ ok: true, addedToday: 1 });
+    await callTool(tool, {});
+    expect(reads).toBe(2);
+    clock += 11 * 60_000;
+    await callTool(tool, {});
+    expect(reads).toBe(3);
   });
 });
 
@@ -175,5 +201,43 @@ describe('GitClone.grep', () => {
     expect(await clone.grep('^status: ', 'd')).toEqual([{ path: 'd/a: b.md', text: 'status: open' }]);
     expect(await clone.grep('^nothing', 'd')).toEqual([]);
     await expect(clone.grep('^status: ', 'gone')).rejects.toThrow();
+  });
+});
+
+describe('PlaneClient.createdTimes', () => {
+  const client = (pages: unknown[], seen: string[] = []) =>
+    new PlaneClient({
+      baseUrl: 'http://plane.test',
+      workspace: 'w',
+      identifiers: ['JOBS'],
+      token: 't',
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        seen.push(`${init?.method} ${url}`);
+        if (url.includes('/projects/?')) return new Response(JSON.stringify({ results: [{ id: 'p1', identifier: 'JOBS', name: 'Jobs' }, { id: 'p2', identifier: 'PET', name: 'PeteDio' }] }));
+        return new Response(JSON.stringify(pages[url.includes('cursor=c2') ? 1 : 0]));
+      }) as typeof fetch,
+    });
+
+  it('follows the cursor, returns times only and makes GET calls alone', async () => {
+    const seen: string[] = [];
+    const c = client(
+      [
+        { results: [{ created_at: '2026-12-16T03:00:00Z', name: 'secret title' }], total_results: 2, next_page_results: true, next_cursor: 'c2' },
+        { results: [{ created_at: '2026-12-15T03:00:00Z' }], total_results: 2, next_page_results: false },
+      ],
+      seen,
+    );
+    expect(await c.createdTimes('JOBS')).toEqual(['2026-12-16T03:00:00Z', '2026-12-15T03:00:00Z']);
+    expect(seen.every((s) => s.startsWith('GET '))).toBe(true);
+    expect(seen.filter((s) => s.includes('/projects/p1/work-items/'))).toHaveLength(2);
+  });
+
+  it('throws on a total that disagrees, a missing cursor, an item with no time, and a project off its list', async () => {
+    await expect(client([{ results: [{ created_at: '2026-12-16T03:00:00Z' }], total_results: 5, next_page_results: false }]).createdTimes('JOBS')).rejects.toThrow('Plane reports 5');
+    await expect(client([{ results: [], next_page_results: true }]).createdTimes('JOBS')).rejects.toThrow('gave no cursor');
+    await expect(client([{ results: [{ name: 'x' }], next_page_results: false }]).createdTimes('JOBS')).rejects.toThrow('no readable created_at');
+    await expect(client([{ nope: true }]).createdTimes('JOBS')).rejects.toThrow('no results');
+    await expect(client([]).createdTimes('PET')).rejects.toThrow('not readable here');
   });
 });

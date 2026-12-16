@@ -61,6 +61,8 @@ const EnvSchema = z.object({
   // Project identifiers get_plane_item may read (PET-859). GOOF stays out: it is personal.
   LAB_PLANE_PROJECTS: z.string().regex(/^[A-Z][A-Z0-9]{1,9}(,[A-Z][A-Z0-9]{1,9})*$/, 'must be identifiers such as PET,FOL').default('PET,FOL'),
   LAB_PLANE_TOKEN: TOKEN.optional(),
+  // The job board get_glance counts by day (Pedro, 2026-12-16). A count only: get_plane_item still reads LAB_PLANE_PROJECTS alone.
+  LAB_GLANCE_JOBS_PROJECT: z.string().regex(/^[A-Z][A-Z0-9]{1,9}$/, 'must be one identifier such as JOBS').default('JOBS'),
   // search_knowledge (PET-745). The tool is offered only when the token is set.
   LAB_SEARCH_URL: z.string().url().default('http://192.168.50.12:8526'),
   LAB_SEARCH_TOKEN: TOKEN.optional(),
@@ -130,6 +132,8 @@ export interface LabConfig {
   codexReview: { url: string; token: string } | null;
   /** Reflex's /v1/tracker, for get_glance. */
   trackerUrl: string;
+  /** LAB_GLANCE_JOBS_PROJECT. */
+  glanceJobsProject: string;
   /** null while no path is set: the MCP then offers no get_alert. */
   alertLogPath: string | null;
   /** null while no URL is set: the MCP then offers no log tools. */
@@ -230,6 +234,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     doctor: e.LAB_DOCTOR_TOKEN ? { baseUrl: e.LAB_DOCTOR_URL.replace(/\/$/, ''), token: e.LAB_DOCTOR_TOKEN } : null,
     search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN } : null,
     trackerUrl: e.LAB_TRACKER_URL,
+    glanceJobsProject: e.LAB_GLANCE_JOBS_PROJECT,
     codexReview: e.LAB_CODEX_REVIEW_TOKEN ? { url: e.LAB_CODEX_REVIEW_URL, token: e.LAB_CODEX_REVIEW_TOKEN } : null,
     alertLogPath: e.LAB_ALERT_LOG_PATH ?? null,
     loki: e.LAB_LOKI_URL ? { baseUrl: e.LAB_LOKI_URL.replace(/\/$/, '') } : null,
