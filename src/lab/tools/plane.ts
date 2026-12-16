@@ -132,7 +132,8 @@ export class PlaneClient {
 
   /**
    * The `created_at` time of every work item in one project, for a count by day (get_glance).
-   * It returns times only: no title, state or body leaves this method. A project past
+   * It returns times only: no title, state or body leaves this method. `fields=created_at` asks
+   * Plane to send nothing else; a Plane that ignores it changes nothing here. A project past
    * `maxPages` pages, a page without a cursor, or a total that disagrees with the rows read
    * throws, so a partial read never becomes a count.
    */
@@ -142,7 +143,7 @@ export class PlaneClient {
     let cursor: string | null = null;
     let expect: number | null = null;
     for (let page = 0; page < maxPages; page++) {
-      const got = (await this.get(`/projects/${project.id}/work-items/?per_page=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)) as {
+      const got = (await this.get(`/projects/${project.id}/work-items/?per_page=100&fields=created_at${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)) as {
         results?: Array<{ created_at?: unknown }>;
         total_results?: number;
         next_page_results?: boolean;

@@ -183,8 +183,14 @@ describe('get_glance jobs', () => {
     });
     expect(data(await callTool(tool, {})).data.sections.jobs).toEqual({ ok: false, error: 'Project JOBS is not readable here' });
     fail = false;
-    expect(data(await callTool(tool, {})).data.sections.jobs).toMatchObject({ ok: true, addedToday: 1 });
-    await callTool(tool, {});
+    // The failure is kept for a minute, so Plane is not asked again at once.
+    expect(data(await callTool(tool, {})).data.sections.jobs!.ok).toBe(false);
+    expect(reads).toBe(1);
+    clock += 61_000;
+    // Calls that arrive together share one read.
+    const both = await Promise.all([callTool(tool, {}), callTool(tool, {})]);
+    expect(data(both[0]!).data.sections.jobs).toMatchObject({ ok: true, addedToday: 1 });
+    expect(data(both[1]!).data.sections.jobs).toMatchObject({ ok: true, addedToday: 1 });
     expect(reads).toBe(2);
     clock += 11 * 60_000;
     await callTool(tool, {});

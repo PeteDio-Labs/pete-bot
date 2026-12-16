@@ -34,6 +34,7 @@ const THREADS_DIR = 'Claude/threads';
 const DAY_ZONE = 'America/New_York';
 /** One Plane read of the job board serves this long, so a widget's refreshes stay far under Plane's rate limit. */
 const JOBS_CACHE_MS = 10 * 60_000;
+const JOBS_FAIL_CACHE_MS = 60_000;
 
 export interface GlanceConfig {
   /** get_overview, from the lab tool map. */
@@ -183,11 +184,21 @@ function stagingSection(cfg: GlanceConfig) {
 export function glanceTool(cfg: GlanceConfig): LabTool {
   const input = z.object({});
   const now = cfg.now ?? Date.now;
-  let jobsCache: { at: number; times: string[] } | null = null;
+  // One promise per window, set before the await, so calls that arrive together share one Plane read.
+  // A failed read is kept for a minute, so a Plane that is down is not asked again on every call.
+  let jobsCache: { at: number; ttl: number; times: Promise<string[]> } | null = null;
   async function readJobs(at: number, today: string) {
-    if (!cfg.jobs) throw new LabToolError('LAB_PLANE_TOKEN is not set, so Pulse cannot count the job board');
-    if (!jobsCache || at - jobsCache.at > JOBS_CACHE_MS) jobsCache = { at, times: await cfg.jobs.plane.createdTimes(cfg.jobs.identifier) };
-    return { ok: true as const, addedToday: jobsCache.times.filter((t) => dayOf(Date.parse(t)) === today).length, read: jobsCache.times.length, project: cfg.jobs.identifier };
+    const jobs = cfg.jobs;
+    if (!jobs) throw new LabToolError('LAB_PLANE_TOKEN is not set, so Pulse cannot count the job board');
+    if (!jobsCache || at - jobsCache.at > jobsCache.ttl) {
+      const entry = { at, ttl: JOBS_CACHE_MS, times: jobs.plane.createdTimes(jobs.identifier) };
+      entry.times.catch(() => {
+        entry.ttl = JOBS_FAIL_CACHE_MS;
+      });
+      jobsCache = entry;
+    }
+    const times = await jobsCache.times;
+    return { ok: true as const, addedToday: times.filter((t) => dayOf(Date.parse(t)) === today).length, read: times.length, project: jobs.identifier };
   }
   return {
     name: 'get_glance',

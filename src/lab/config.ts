@@ -211,6 +211,10 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
   if (!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(privateKeyPem)) {
     throw new Error(`lab-agent settings are invalid: LAB_GITHUB_APP_KEY_FILE ${e.LAB_GITHUB_APP_KEY_FILE} holds no PEM private key`);
   }
+  // The job board is opened to a count only. Listing it for get_plane_item would expose its titles.
+  if (e.LAB_PLANE_PROJECTS.split(',').includes(e.LAB_GLANCE_JOBS_PROJECT)) {
+    throw new Error(`lab-agent settings are invalid: LAB_PLANE_PROJECTS must not list LAB_GLANCE_JOBS_PROJECT ${e.LAB_GLANCE_JOBS_PROJECT}`);
+  }
   return {
     port: e.LAB_PORT,
     askToken: e.LAB_ASK_TOKEN,
