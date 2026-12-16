@@ -1,0 +1,133 @@
+# mcp-portal-sync — after a deploy, ask Cloudflare to read the lab MCP server's tool list again.
+#
+# WHY. The portal at mcp.pdlab.dev serves a stored copy of each MCP server's tools. lab-agent
+# serves the lab tools, and deploy.yml rebuilds and restarts it on every push to main. A tool
+# added here reached no connector until someone synced the server in the Zero Trust dashboard
+# (PET-1055). This workflow runs that sync when a deploy succeeds (Pedro, 2026-12-16).
+#
+# IT WAITS FOR LAB-AGENT. It starts only after the `deploy` workflow finishes with success, and
+# the deploy's play reads lab-agent's /health on 237 before it succeeds. /health listens on
+# 127.0.0.1, so this job cannot ask it again from the runner.
+#
+# A FAILED SYNC FAILS THIS RUN, NEVER THE DEPLOY. It is its own workflow, started by
+# workflow_run, so the deploy's result is already final.
+#
+# SECURITY. No GitHub token crosses repositories. This workflow signs in to Vault as
+# deploy-mcp-portal-sync-reflex (petedio-iac vault-config/mcp-portal-sync.tf): only pete-bot,
+# only main, only this file, only the workflow_run and workflow_dispatch events. It reads
+# kv/services/mcp-portal-sync, a Cloudflare token with Account > MCP Portals > Edit. A
+# workflow_run workflow runs main's copy of this file, never a branch's.
+# The script and the Vault CA come from petedio-iac's main, as deploy.yml's playbook does. The
+# run log is public: the script prints server ids, states, times, counts, tool names and
+# Cloudflare's error text, and never the token or the account id.
+#
+# For the Plane and media servers, dispatch mcp-portal-sync.yml in petedio-iac.
+name: mcp-portal-sync
+
+on:
+  workflow_run:
+    workflows: [deploy]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "sync asks Cloudflare to read the tools again; check only reads the stored state"
+        required: true
+        type: choice
+        default: sync
+        options:
+          - sync
+          - check
+      expect:
+        description: "Optional lab tools that must be present after the run, like lab:get_glance"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write # the OIDC token vault-action exchanges for deploy-mcp-portal-sync-reflex
+
+concurrency:
+  group: mcp-portal-sync
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  VAULT_ADDR: https://192.168.50.223:8200
+  VAULT_CACERT: ${{ github.workspace }}/iac/environments/homelab/vault-ca.crt
+
+jobs:
+  sync:
+    # A failed or cancelled deploy restarted nothing, so there is nothing to sync. The Vault
+    # binding is the gate; the ref line stops a dispatch from a branch reaching the sign-in step.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 10
+    steps:
+      # Only petedio-iac is checked out: this job runs nothing from pete-bot's tree.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          repository: PeteDio-Labs/petedio-iac
+          ref: main
+          path: iac
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/mcp-portal-sync.py
+            environments/homelab/vault-ca.crt
+          sparse-checkout-cone-mode: false
+
+      - name: Say what this run does
+        env:
+          MODE: ${{ inputs.mode || 'sync' }}
+          EXPECT: ${{ inputs.expect }}
+          EVENT: ${{ github.event_name }}
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          # Check every input before anything prints it, so a newline and a ::command:: cannot
+          # reach the log. [[ =~ ]] matches the whole string.
+          [[ "$MODE" =~ ^(sync|check)$ ]] || { echo "ABORT: mode must be sync or check."; exit 1; }
+          [[ "$EXPECT" =~ ^(lab:[A-Za-z0-9_.-]{1,80}(,lab:[A-Za-z0-9_.-]{1,80}){0,9})?$ ]] || { echo "ABORT: expect must look like lab:get_glance."; exit 1; }
+          [[ "$DEPLOY_SHA" =~ ^([0-9a-f]{40})?$ ]] || { echo "ABORT: the deploy's commit is not a SHA."; exit 1; }
+          echo "mode=$MODE servers=lab expect=${EXPECT:-none} event=$EVENT deploy_sha=${DEPLOY_SHA:-none} actor=$ACTOR"
+          echo "script from petedio-iac main at $(git -C iac rev-parse HEAD)"
+          test -s iac/scripts/mcp-portal-sync.py || { echo "ABORT: the sync script is missing from petedio-iac main."; exit 1; }
+          command -v python3 >/dev/null || { echo "ABORT: python3 is not installed on this runner."; exit 1; }
+
+      - name: Encode Vault CA
+        id: vault_ca
+        run: echo "b64=$(base64 -w0 iac/environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
+
+      - name: Vault — deploy-mcp-portal-sync-reflex via OIDC
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: deploy-mcp-portal-sync-reflex
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+
+      - name: Sync or check the lab server
+        env:
+          MODE: ${{ inputs.mode || 'sync' }}
+          EXPECT: ${{ inputs.expect }}
+        run: |
+          set -uo pipefail
+          rc=0
+          python3 -I iac/scripts/mcp-portal-sync.py --mode "$MODE" --servers lab --expect "$EXPECT" || rc=$?
+          # Revoke the Vault token, which has no other use. curl reads the header from stdin, and
+          # printf is a shell builtin, so the token never sits in a process's argument list on
+          # the shared runner.
+          printf 'X-Vault-Token: %s\n' "$VAULT_TOKEN" \
+            | curl -sS --fail --cacert "$VAULT_CACERT" -m 10 -o /dev/null -H @- \
+                -X POST "$VAULT_ADDR/v1/auth/token/revoke-self" || echo "note: revoke-self failed; the token expires in 10 minutes."
+          exit "$rc"
