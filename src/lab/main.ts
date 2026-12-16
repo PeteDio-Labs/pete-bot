@@ -192,7 +192,7 @@ function scheduleDrift(): void {
 scheduleDrift();
 
 // The morning brief (PET-995). Checked each minute against the Eastern clock, so a clock change needs no
-// re-arm. `briefDate` is set before the run: a run that fails is logged, and it never sends twice in one morning.
+// re-arm. `briefDate` is set before the run, so two runs never overlap and a sent brief is never sent twice.
 if (cfg.skillBrief.mode === 'on') {
   const briefNotify = notifier(cfg.drift.notifyUrl, cfg.drift.notifyToken, fetch, 'Pulse morning brief');
   let briefDate: string | null = null;
@@ -200,9 +200,12 @@ if (cfg.skillBrief.mode === 'on') {
     const due = briefDue(new Date(), briefDate);
     if (!due) return;
     briefDate = due;
-    void runBrief(due, { tools, callModel, model: cfg.model, notify: briefNotify, ignoreVmids: cfg.skillBrief.ignoreVmids, log }).catch((err) =>
-      log('skill brief crashed', { level: 'error', error: (err as Error).message }),
-    );
+    void runBrief(due, { tools, callModel, model: cfg.model, notify: briefNotify, ignoreVmids: cfg.skillBrief.ignoreVmids, log })
+      .then((o) => {
+        // A DM that Reflex refused is tried again at the next minute, while the window is open. A sent or quiet run is final.
+        if (o.kind === 'failed' && briefDate === due) briefDate = null;
+      })
+      .catch((err) => log('skill brief crashed', { level: 'error', error: (err as Error).message }));
   }, 60_000);
   log('morning brief on', { at: `${BRIEF_SLOT.hour}:${String(BRIEF_SLOT.minute).padStart(2, '0')} Eastern`, ignoreVmids: cfg.skillBrief.ignoreVmids });
 } else {
