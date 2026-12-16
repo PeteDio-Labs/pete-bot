@@ -58,6 +58,8 @@ describe('/v1/tracker', () => {
     const read = async () => JSON.stringify(FILE);
     await request(app(read)).get('/t').expect(401);
     await request(app(read)).get('/t').set('authorization', 'Bearer nope').expect(401);
+    // Same string length as the token, more bytes: a 401, not a thrown 500.
+    await request(app(read, 'abcd')).get('/t').set('authorization', 'Bearer abc\u00e9').expect(401);
     await request(app(read, '')).get('/t').set('authorization', 'Bearer ').expect(401);
     await request(app(read, '')).get('/t').expect(401);
   });

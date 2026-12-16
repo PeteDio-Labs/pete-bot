@@ -90,8 +90,10 @@ function deskReader(): TrackerReader | null {
 
 function authorized(req: Request, expected: string): boolean {
   const got = (req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
-  if (!expected || got.length !== expected.length) return false;
-  return timingSafeEqual(Buffer.from(got), Buffer.from(expected));
+  // Byte lengths, not string lengths: timingSafeEqual throws on buffers of unequal size.
+  const a = Buffer.from(got);
+  const b = Buffer.from(expected);
+  return Boolean(expected) && a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** `source`, `token` and `now` are parameters so a test needs no desk, no environment and no clock. */
