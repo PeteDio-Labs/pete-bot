@@ -373,13 +373,17 @@ The lab MCP serves three more reads that the `/lab` loop does not:
 | `check_http` | One GET or HEAD request to `pdlab.dev`, a subdomain or `192.168.50.x`: status, timing and a few headers. It returns no body and follows no redirect |
 | `get_now_playing` | tracerr's Plex read: who is watching. It gates Plex patching (`PET-815`). It needs the tracerr token |
 | `preview_change` | The `pr-touch` and plan comments CI posts on a `petedio-iac` or `petedio-media-iac` PR: what it touches, with flags. It reads comments from `github-actions[bot]` only and reports a missing comment as missing |
-| `get_glance` | One small summary for a phone widget: a headline with the worst thing first, what is down, the `lab-write` taps and PRs that wait on Pedro, the PRs merged today, open and closed threads, and the staging box. Each section says whether it was read |
+| `get_glance` | One small summary for a phone widget: a headline with the worst thing first, what is down, the `lab-write` taps and PRs that wait on Pedro, the PRs merged today, open and closed threads, the staging box, and how many items the job board gained today. Each section says whether it was read |
 
 `get_glance` reads what waits on Pedro from Reflex's `GET /v1/tracker`, at `LAB_TRACKER_URL`. That
 route reads `tracker/open.json` in `petedio-pm` with the merge desk's GitHub client, at most once a
 minute, and takes `LAB_ASK_TOKEN` as its bearer. It answers 503 while the desk is off and 502 when
 the file is missing or not the tracker's shape. The tool reports that as an unread section, and its
 headline says "All clear" only when the lab and the tracker were both read in full.
+
+The job count reads `LAB_GLANCE_JOBS_PROJECT` (default `JOBS`) with `LAB_PLANE_TOKEN`, at most once in
+ten minutes, and returns a count only. `get_plane_item` still reads `LAB_PLANE_PROJECTS` alone. The
+Plane user behind the token must be a member of that project, or the section reports unread.
 
 ## Quick start
 

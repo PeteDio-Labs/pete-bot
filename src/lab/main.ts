@@ -31,6 +31,7 @@ import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js'
 import { alertTool, listPostsTool } from './tools/alerts.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
 import { glanceTool } from './tools/glance.js';
+import { PlaneClient } from './tools/plane.js';
 import { askDoctorTool } from './tools/doctor.js';
 import { proposeActionTool } from './tools/propose.js';
 import { gitAuthFromToken, repoReadToken } from './tools/githubToken.js';
@@ -303,6 +304,8 @@ if (cfg.mcp) {
     tracker: { url: cfg.trackerUrl, token: cfg.askToken },
     vault,
     staging: () => stagingState,
+    // Its own client, allowed that one project, so the count does not widen what get_plane_item reads.
+    jobs: cfg.plane ? { plane: new PlaneClient({ ...cfg.plane, identifiers: [cfg.glanceJobsProject] }), identifier: cfg.glanceJobsProject } : null,
   });
   mcpTools.set(glance.name, glance);
   const probe = httpProbeTool();

@@ -1,13 +1,15 @@
 /**
  * get_glance: the answers Pedro asks for most, in one small read, for a phone widget.
  *
- * It folds five sources and names the worst thing first:
+ * It folds six sources and names the worst thing first:
  *   - `lab`      get_overview's monitors, guests, units and desk.
  *   - `needsMe`  the lab-write taps and the PRs routed to Pedro, from Reflex's /v1/tracker
  *                (petedio-pm's tracker file, written every ten minutes).
  *   - `merged`   the PRs merged today, from the same tracker file.
  *   - `threads`  the thread notes in the vault: how many are open, how many closed today.
  *   - `staging`  the staging box's state from this process's Proxmox poll.
+ *   - `jobs`     how many items the job board gained today. A count only: no title leaves Plane.
+ *                Pedro opened the board to this count on 2026-12-16; get_plane_item still refuses it.
  *
  * The MCP serves it. The /lab model loop does not: it is a fixed summary, not a read to reason over.
  *
@@ -21,6 +23,7 @@
 import { z } from 'zod';
 import type { StagingState } from '../stagingClock.js';
 import type { GitClone } from './git.js';
+import type { PlaneClient } from './plane.js';
 import { fetchWithTimeout, LabToolError, type LabTool, type ToolOutput } from './types.js';
 
 export const TRACKER_STALE_MS = 45 * 60_000;
@@ -29,6 +32,9 @@ const TITLE_MAX = 80;
 const THREADS_DIR = 'Claude/threads';
 /** "Today" is Pedro's day. */
 const DAY_ZONE = 'America/New_York';
+/** One Plane read of the job board serves this long, so a widget's refreshes stay far under Plane's rate limit. */
+const JOBS_CACHE_MS = 10 * 60_000;
+const JOBS_FAIL_CACHE_MS = 60_000;
 
 export interface GlanceConfig {
   /** get_overview, from the lab tool map. */
@@ -40,6 +46,8 @@ export interface GlanceConfig {
   vault: GitClone;
   /** The staging clock's last state, or null before its first poll. */
   staging: () => StagingState | null;
+  /** The job board: a Plane client that may read that one project, and its identifier. Null when Plane is not set. */
+  jobs: { plane: Pick<PlaneClient, 'createdTimes'>; identifier: string } | null;
   now?: () => number;
 }
 
@@ -176,21 +184,38 @@ function stagingSection(cfg: GlanceConfig) {
 export function glanceTool(cfg: GlanceConfig): LabTool {
   const input = z.object({});
   const now = cfg.now ?? Date.now;
+  // One promise per window, set before the await, so calls that arrive together share one Plane read.
+  // A failed read is kept for a minute, so a Plane that is down is not asked again on every call.
+  let jobsCache: { at: number; ttl: number; times: Promise<string[]> } | null = null;
+  async function readJobs(at: number, today: string) {
+    const jobs = cfg.jobs;
+    if (!jobs) throw new LabToolError('LAB_PLANE_TOKEN is not set, so Pulse cannot count the job board');
+    if (!jobsCache || at - jobsCache.at > jobsCache.ttl) {
+      const entry = { at, ttl: JOBS_CACHE_MS, times: jobs.plane.createdTimes(jobs.identifier) };
+      entry.times.catch(() => {
+        entry.ttl = JOBS_FAIL_CACHE_MS;
+      });
+      jobsCache = entry;
+    }
+    const times = await jobsCache.times;
+    return { ok: true as const, addedToday: times.filter((t) => dayOf(Date.parse(t)) === today).length, read: times.length, project: jobs.identifier };
+  }
   return {
     name: 'get_glance',
     description:
       'One small answer to the questions Pedro asks most, for a phone widget: a headline naming the worst thing first, what is down in the lab, ' +
-      'the lab-write taps and PRs that wait on him, the PRs merged today, how many threads are open or closed today, and the staging box. ' +
+      'the lab-write taps and PRs that wait on him, the PRs merged today, how many threads are open or closed today, the staging box, and how many items the job board gained today. ' +
       'Each section says whether it was read. Takes no input. For detail on the lab, use get_overview.',
     input,
     async run() {
       const at = now();
       const today = dayOf(at);
       const tracker = await guard(async () => ({ ok: true as const, body: await readTracker(cfg) }));
-      const [lab, threads, staging] = await Promise.all([
+      const [lab, threads, staging, jobs] = await Promise.all([
         guard(() => readLab(cfg)),
         guard(() => readThreads(cfg, today)),
         guard(async () => stagingSection(cfg)),
+        guard(() => readJobs(at, today)),
       ]);
 
       const needsMe = await guard(async () => {
@@ -220,7 +245,7 @@ export function glanceTool(cfg: GlanceConfig): LabTool {
         return { ok: true as const, count: m.count, date: m.date, complete: m.complete, reposRead: m.reposRead, reposTotal: m.reposTotal };
       });
 
-      const sections = { lab, needsMe, merged, threads, staging };
+      const sections = { lab, needsMe, merged, threads, staging, jobs };
       const failed = Object.entries(sections).filter(([, s]) => !s.ok).map(([k]) => k);
       if (failed.length === Object.keys(sections).length) {
         throw new LabToolError(`every source failed: ${Object.entries(sections).map(([k, s]) => `${k}: ${(s as Failed).error}`).join('; ')}`);
@@ -245,7 +270,7 @@ export function glanceTool(cfg: GlanceConfig): LabTool {
       }
 
       return {
-        source: `${5 - failed.length} of 5 sections read${failed.length ? ` (unread: ${failed.join(', ')})` : ''}; day ${today} ${DAY_ZONE}`,
+        source: `${6 - failed.length} of 6 sections read${failed.length ? ` (unread: ${failed.join(', ')})` : ''}; day ${today} ${DAY_ZONE}`,
         data: { asOf: new Date(at).toISOString(), day: today, allSectionsRead: failed.length === 0, headline, sections },
       };
     },

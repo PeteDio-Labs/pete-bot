@@ -61,6 +61,9 @@ describe('loadLabConfig', () => {
     });
     expect(() => loadLabConfig({ ...baseEnv, LAB_PLANE_TOKEN: 'short' }, read)).toThrow('LAB_PLANE_TOKEN');
     expect(loadLabConfig({ ...baseEnv, LAB_PLANE_TOKEN: '' }, read).plane).toBeNull();
+    // The job board is opened to get_glance's count only, never to get_plane_item.
+    expect(loadLabConfig(baseEnv, read).glanceJobsProject).toBe('JOBS');
+    expect(() => loadLabConfig({ ...baseEnv, LAB_PLANE_PROJECTS: 'PET,JOBS' }, read)).toThrow('must not list LAB_GLANCE_JOBS_PROJECT JOBS');
   });
 
   it('turns the MCP door on only with every Access setting', () => {

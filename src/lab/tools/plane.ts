@@ -130,6 +130,41 @@ export class PlaneClient {
     await Promise.all([...new Set(keys.map((k) => k.split('-')[0]!))].map(async (identifier) => this.stateNames((await this.project(identifier)).id)));
   }
 
+  /**
+   * The `created_at` time of every work item in one project, for a count by day (get_glance).
+   * It returns times only: no title, state or body leaves this method. `fields=created_at` asks
+   * Plane to send nothing else; a Plane that ignores it changes nothing here. A project past
+   * `maxPages` pages, a page without a cursor, or a total that disagrees with the rows read
+   * throws, so a partial read never becomes a count.
+   */
+  async createdTimes(identifier: string, maxPages = 10): Promise<string[]> {
+    const project = await this.project(identifier);
+    const times: string[] = [];
+    let cursor: string | null = null;
+    let expect: number | null = null;
+    for (let page = 0; page < maxPages; page++) {
+      const got = (await this.get(`/projects/${project.id}/work-items/?per_page=100&fields=created_at${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)) as {
+        results?: Array<{ created_at?: unknown }>;
+        total_results?: number;
+        next_page_results?: boolean;
+        next_cursor?: string;
+      } | null;
+      if (!got || !Array.isArray(got.results)) throw new LabToolError(`Plane answered the ${identifier} item list with a body that has no results`);
+      for (const w of got.results) {
+        if (typeof w.created_at !== 'string' || Number.isNaN(Date.parse(w.created_at))) throw new LabToolError(`Plane answered a ${identifier} item with no readable created_at`);
+        times.push(w.created_at);
+      }
+      if (typeof got.total_results === 'number') expect = got.total_results;
+      if (!got.next_page_results) {
+        if (expect !== null && times.length !== expect) throw new LabToolError(`read ${times.length} ${identifier} items but Plane reports ${expect}`);
+        return times;
+      }
+      if (!got.next_cursor) throw new LabToolError(`Plane said another page of ${identifier} items exists but gave no cursor`);
+      cursor = got.next_cursor;
+    }
+    throw new LabToolError(`${identifier} has more than ${maxPages * 100} items; the count would be partial`);
+  }
+
   async item(key: string): Promise<PlaneItem> {
     const project = await this.project(key.split('-')[0]!);
     const states = await this.stateNames(project.id);
