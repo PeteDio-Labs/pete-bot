@@ -71,6 +71,8 @@ const EnvSchema = z.object({
   // it is Reflex's CODEX_REVIEW_BEARER_TOKEN, which opens /v1/codex-review alone.
   LAB_CODEX_REVIEW_URL: z.string().url().default('http://127.0.0.1:3015/v1/codex-review'),
   LAB_CODEX_REVIEW_TOKEN: TOKEN.optional(),
+  // get_glance reads what waits on Pedro from Reflex's /v1/tracker, with LAB_ASK_TOKEN as the bearer.
+  LAB_TRACKER_URL: z.string().url().default('http://127.0.0.1:3015/v1/tracker'),
   // get_alert (the lab MCP only): Reflex's append-only alert log on this host. Offered when set.
   LAB_ALERT_LOG_PATH: z.string().min(1).optional(),
   // query_logs and trace_request (the lab MCP only): Loki on metrics-240, read-only. Offered when set.
@@ -126,6 +128,8 @@ export interface LabConfig {
   doctor: { baseUrl: string; token: string } | null;
   /** null while no token is set: the MCP then offers no Codex review tools. */
   codexReview: { url: string; token: string } | null;
+  /** Reflex's /v1/tracker, for get_glance. */
+  trackerUrl: string;
   /** null while no path is set: the MCP then offers no get_alert. */
   alertLogPath: string | null;
   /** null while no URL is set: the MCP then offers no log tools. */
@@ -225,6 +229,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
       : null,
     doctor: e.LAB_DOCTOR_TOKEN ? { baseUrl: e.LAB_DOCTOR_URL.replace(/\/$/, ''), token: e.LAB_DOCTOR_TOKEN } : null,
     search: e.LAB_SEARCH_TOKEN ? { baseUrl: e.LAB_SEARCH_URL.replace(/\/$/, ''), token: e.LAB_SEARCH_TOKEN } : null,
+    trackerUrl: e.LAB_TRACKER_URL,
     codexReview: e.LAB_CODEX_REVIEW_TOKEN ? { url: e.LAB_CODEX_REVIEW_URL, token: e.LAB_CODEX_REVIEW_TOKEN } : null,
     alertLogPath: e.LAB_ALERT_LOG_PATH ?? null,
     loki: e.LAB_LOKI_URL ? { baseUrl: e.LAB_LOKI_URL.replace(/\/$/, '') } : null,

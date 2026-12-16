@@ -31,6 +31,7 @@ function logNotifier(): Notifier {
 
 let desk: MergeDesk | null = null;
 let reviewRequests: CodexReviewRequests | null = null;
+let deskGithub: GitHubApp | null = null;
 let deskState: DeskState = { state: 'off' };
 
 export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = process.env as DeskEnv): void {
@@ -66,6 +67,7 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
   // reviews share the gate's one-at-a-time lock.
   const codex = new CodexQueue(s.codex);
   const github = new GitHubApp({ appId: s.appId, installationId: s.installationId, privateKeyPem: s.privateKeyPem, org: s.org });
+  deskGithub = github;
   // A queued second opinion makes Codex required for that PR (decide.ts), so the mark is saved before the queue call.
   reviewRequests = new CodexReviewRequests({
     queue: codex,
@@ -94,6 +96,11 @@ export function startDesk(client: Client, ownerUserId: string, env: DeskEnv = pr
 /** Second-opinion Codex reviews a thread asked for. Null while the desk is off or misconfigured. */
 export function getReviewRequests(): CodexReviewRequests | null {
   return reviewRequests;
+}
+
+/** The desk's GitHub client, for a read another route makes (GET /v1/tracker). Null while the desk is off. */
+export function getDeskGithub(): GitHubApp | null {
+  return deskGithub;
 }
 
 export function getDesk(): MergeDesk | null {

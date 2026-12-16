@@ -6,6 +6,7 @@
  *   POST /v1/alert         — Uptime Kuma webhook → the owner's DM (bearer token)
  *   POST /v1/notify        — free-text message → the owner's DM (bearer token)
  *   POST|GET /v1/codex-review — queue / read a second-opinion Codex review (own bearer)
+ *   GET  /v1/tracker       — the taps and PRs that wait on Pedro, for Pulse (the ask bearer)
  *
  * Kept separate from the metrics server (port 9090) so Prometheus scrapes a port that
  * app traffic cannot affect, and so a NetworkPolicy can scope inbound alerts to 3015.
@@ -29,6 +30,7 @@ import { createNotifyHandler } from './routes/notify.js';
 import { createPostHandler, discordPoster } from './routes/post.js';
 import { keepNotifyReport, reportsDm } from '../reports/index.js';
 import { codexReviewHandler } from './routes/codexReview.js';
+import { trackerHandler } from './routes/tracker.js';
 import { size as openIncidents, heldCount } from './alertStore.js';
 import { deskHealth } from '../desk/index.js';
 import { reportsHealth, weeklyHealth } from '../reports/index.js';
@@ -92,6 +94,9 @@ export function createApp(client: Client): Express {
   // ── Second-opinion Codex review for a thread, via Pulse ──────
   app.post('/v1/codex-review', asyncHandler(codexReviewHandler()));
   app.get('/v1/codex-review', asyncHandler(codexReviewHandler()));
+
+  // ── What waits on Pedro, read from petedio-pm's tracker, for Pulse's get_glance ─
+  app.get('/v1/tracker', asyncHandler(trackerHandler()));
 
   app.use((req, res) => {
     res.status(404).json({ error: 'not_found', path: req.path });

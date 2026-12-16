@@ -117,6 +117,32 @@ export class GitClone {
     return this.git(this.dir, ['show', `${this.ref}:${path}`]);
   }
 
+  /**
+   * Lines under `dirPath` that match an extended regex, as path and text, in file order.
+   * One git call for a whole directory. No match is an empty list; a missing directory throws.
+   */
+  async grep(pattern: string, dirPath: string): Promise<Array<{ path: string; text: string }>> {
+    await this.git(this.dir, ['cat-file', '-e', `${this.ref}:${dirPath}`]);
+    let out: string;
+    try {
+      // -z puts a NUL after the path, so a colon in a file name cannot shift the split.
+      out = await this.git(this.dir, ['grep', '-z', '-I', '-E', '-e', pattern, this.ref, '--', dirPath]);
+    } catch (err) {
+      // git grep exits 1 with no output when nothing matches.
+      if (/exited 1: $/.test((err as Error).message)) return [];
+      throw err;
+    }
+    const prefix = `${this.ref}:`;
+    const rows: Array<{ path: string; text: string }> = [];
+    for (const line of out.split('\n')) {
+      const nul = line.indexOf('\0');
+      if (nul < 0) continue;
+      const head = line.slice(0, nul);
+      rows.push({ path: head.startsWith(prefix) ? head.slice(prefix.length) : head, text: line.slice(nul + 1) });
+    }
+    return rows;
+  }
+
   async log(args: string[]): Promise<string> {
     return this.git(this.dir, ['log', ...args]);
   }

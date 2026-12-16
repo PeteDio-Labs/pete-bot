@@ -30,6 +30,7 @@ import { bazarrFindTool, bazarrStatusTool, searchMissing } from './tools/bazarr.
 import { countLogsTool, queryLogsTool, traceRequestTool } from './tools/loki.js';
 import { alertTool, listPostsTool } from './tools/alerts.js';
 import { codexReviewStatusTool, queueCodexReviewTool } from './tools/codexReview.js';
+import { glanceTool } from './tools/glance.js';
 import { askDoctorTool } from './tools/doctor.js';
 import { proposeActionTool } from './tools/propose.js';
 import { gitAuthFromToken, repoReadToken } from './tools/githubToken.js';
@@ -295,6 +296,15 @@ if (cfg.mcp) {
     const nowPlaying = tracerrTools(cfg.tracerr).find((t) => t.name === 'get_now_playing');
     if (nowPlaying) mcpTools.set(nowPlaying.name, nowPlaying);
   }
+  // The phone widget's one read. The MCP serves it; the /lab loop does not need a fixed summary.
+  const glance = glanceTool({
+    overview: tools.get('get_overview')!,
+    ignoreVmids: [stagingVmid, ...cfg.skillBrief.ignoreVmids],
+    tracker: { url: cfg.trackerUrl, token: cfg.askToken },
+    vault,
+    staging: () => stagingState,
+  });
+  mcpTools.set(glance.name, glance);
   const probe = httpProbeTool();
   mcpTools.set(probe.name, probe);
   const preview = previewChangeTool();
