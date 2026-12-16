@@ -546,8 +546,9 @@ reached Discord by grepping the journal for `logged in as`, because a bad token 
 When a deploy succeeds, `mcp-portal-sync.yml` asks Cloudflare to read the lab MCP server's tool
 list again, so a tool added to `lab-agent` reaches the connector at `mcp.pdlab.dev` (PET-1055).
 It runs `scripts/mcp-portal-sync.py` from `petedio-iac` and signs in to Vault as
-`deploy-mcp-portal-sync-reflex`. A failed sync fails its own run, not the deploy. To check
-without a sync, dispatch it with `mode=check`.
+`deploy-mcp-portal-sync-reflex`. A failed sync fails its own run, not the deploy. A deploy that
+leaves `lab-agent` uninstalled syncs the tools the server had before. To check without a sync,
+dispatch it with `mode=check`. To prove one tool arrived, add `expect=lab:<tool>`.
 
 ## Weekly PR report and dashboard (PET-868)
 
