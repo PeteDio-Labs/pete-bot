@@ -83,6 +83,10 @@ const EnvSchema = z.object({
   LAB_MACHINE: z.enum(['off', 'shadow', 'on']).default('off'),
   // The alert skill (machine/alertSkill.ts): on serves POST /v1/skill/alert. off answers 404, and Reflex keeps its plain triage.
   LAB_SKILL_ALERT: z.enum(['off', 'on']).default('off'),
+  // The brief skill (machine/briefSkill.ts): on sends one DM at 07:00 Eastern, only on a morning when something needs Pedro.
+  LAB_SKILL_BRIEF: z.enum(['off', 'on']).default('off'),
+  // Guests whose stop is their normal state, as a comma list of VMIDs, such as the staging box. The brief leaves them out.
+  LAB_BRIEF_IGNORE_VMIDS: z.string().regex(/^(\d{3,9}(,\d{3,9})*)?$/, 'must be a comma list of VMIDs').default(''),
   LAB_METRICS_HOST: z.string().ip({ version: 'v4' }).optional(),
   LAB_METRICS_PORT: z.coerce.number().int().min(1024).max(65535).default(3019),
   LAB_METRICS_PEER: z.string().ip({ version: 'v4' }).default('192.168.50.240'),
@@ -132,6 +136,8 @@ export interface LabConfig {
   machine: 'off' | 'shadow' | 'on';
   /** LAB_SKILL_ALERT: off or on. */
   skillAlert: 'off' | 'on';
+  /** LAB_SKILL_BRIEF and LAB_BRIEF_IGNORE_VMIDS. */
+  skillBrief: { mode: 'off' | 'on'; ignoreVmids: number[] };
   /** null while LAB_METRICS_HOST is unset: /metrics then answers on loopback only. */
   metrics: { host: string; port: number; peer: string } | null;
   /** null while no tracerr token is set: the media assistant then answers 404. */
@@ -225,6 +231,7 @@ export function loadLabConfig(env: Record<string, string | undefined>, readFile 
     mediaToolkits: parseToolkits(e.LAB_MEDIA_TOOLKITS),
     machine: e.LAB_MACHINE,
     skillAlert: e.LAB_SKILL_ALERT,
+    skillBrief: { mode: e.LAB_SKILL_BRIEF, ignoreVmids: e.LAB_BRIEF_IGNORE_VMIDS ? e.LAB_BRIEF_IGNORE_VMIDS.split(',').map(Number) : [] },
     metrics: e.LAB_METRICS_HOST ? { host: e.LAB_METRICS_HOST, port: e.LAB_METRICS_PORT, peer: e.LAB_METRICS_PEER } : null,
     tracerr: e.LAB_MTRACE_TOKEN ? { baseUrl: e.LAB_MTRACE_URL.replace(/\/$/, ''), token: e.LAB_MTRACE_TOKEN } : null,
     bazarr: e.LAB_BAZARR_KEY ? { baseUrl: e.LAB_BAZARR_URL.replace(/\/$/, ''), apiKey: e.LAB_BAZARR_KEY } : null,

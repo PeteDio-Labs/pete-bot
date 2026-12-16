@@ -19,6 +19,7 @@ import { ALL_TOOLKITS, selectMediaTools } from './toolkits.js';
 import { buildLabTools, GitClone, LAB_UNITS, secretsHealth, VaultMetadataClient } from './tools/index.js';
 import { ProxmoxClient, readBackups } from './tools/proxmox.js';
 import { HostIndex } from './tools/hosts.js';
+import { BRIEF_SLOT, briefDue, runBrief } from './machine/briefSkill.js';
 import { StagingClock, type GuestReading, type StagingState } from './stagingClock.js';
 import { driftHealth, msUntil, notifier, readLab, runDriftCheck, singleFlight, type DriftOutcome } from './drift.js';
 import { readKuma } from './tools/kuma.js';
@@ -189,6 +190,24 @@ function scheduleDrift(): void {
   }, wait);
 }
 scheduleDrift();
+
+// The morning brief (PET-995). Checked each minute against the Eastern clock, so a clock change needs no
+// re-arm. `briefDate` is set before the run: a run that fails is logged, and it never sends twice in one morning.
+if (cfg.skillBrief.mode === 'on') {
+  const briefNotify = notifier(cfg.drift.notifyUrl, cfg.drift.notifyToken, fetch, 'Pulse morning brief');
+  let briefDate: string | null = null;
+  setInterval(() => {
+    const due = briefDue(new Date(), briefDate);
+    if (!due) return;
+    briefDate = due;
+    void runBrief(due, { tools, callModel, model: cfg.model, notify: briefNotify, ignoreVmids: cfg.skillBrief.ignoreVmids, log }).catch((err) =>
+      log('skill brief crashed', { level: 'error', error: (err as Error).message }),
+    );
+  }, 60_000);
+  log('morning brief on', { at: `${BRIEF_SLOT.hour}:${String(BRIEF_SLOT.minute).padStart(2, '0')} Eastern`, ignoreVmids: cfg.skillBrief.ignoreVmids });
+} else {
+  log('morning brief off: LAB_SKILL_BRIEF is not on');
+}
 
 // The staging box's state: read the guest's uptime from Proxmox each minute and serve it to the
 // dashboard feed. It sends no Discord alert. The 24-hour limit belongs to each site's own clock

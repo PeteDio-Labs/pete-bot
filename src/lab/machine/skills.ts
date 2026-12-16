@@ -40,6 +40,7 @@ export interface SkillRow {
 export const SKILLS: readonly SkillRow[] = [
   { name: 'media', trigger: 'chat', kind: 'planned', switch: 'LAB_MACHINE', what: 'Answers a media question: plan, validate, act, check, report (machine.ts).' },
   { name: 'alert', trigger: 'alert', kind: 'gathered', switch: 'LAB_SKILL_ALERT', what: 'Explains one Kuma DOWN from the monitors, the guest and the last changes (alertSkill.ts).' },
+  { name: 'brief', trigger: 'schedule', kind: 'gathered', switch: 'LAB_SKILL_BRIEF', what: 'Sends a spoken-style morning DM, only on a morning when something needs Pedro (briefSkill.ts).' },
 ];
 
 /** One read a skill asked for, with its parsed data when the tool returned JSON. */
@@ -57,8 +58,13 @@ export interface GatheredSkill<I, O> {
   system: string;
   /** Runs the reads. Code writes every argument. */
   gather(input: I, read: Read): Promise<void>;
-  /** The untrusted input as the model sees it. The loop adds the evidence. */
-  describe(input: I): Record<string, unknown>;
+  /**
+   * A reason to stop after the reads with no answer and no model call, or null to go on. The brief uses it:
+   * a morning when nothing needs Pedro sends nothing. The reason is logged, so silence still says what was read.
+   */
+  quiet?(input: I, evidence: readonly Evidence[]): string | null;
+  /** The input as the model sees it, with anything code worked out from the reads. The loop adds the evidence. */
+  describe(input: I, evidence: readonly Evidence[]): Record<string, unknown>;
   parse(text: string): O | null;
   /** The text of an answer that the check reads. */
   words(output: O): string;
@@ -159,10 +165,17 @@ export async function runSkill<I, O>(
     return { output, by: output ? 'template' : 'none', evidence: lines(), toolCalls, toolErrors, modelCalls, notes };
   };
 
+  const quiet = skill.quiet?.(input, evidence) ?? null;
+  if (quiet !== null) {
+    notes.push(quiet);
+    emit('check', { by: 'none', why: quiet });
+    return { output: null, by: 'none', evidence: lines(), toolCalls, toolErrors, modelCalls, notes };
+  }
+
   // No read at all is nothing to word. The model would only guess.
   if (!evidence.some((e) => e.ok)) return fallback('no read succeeded, so the model was not asked');
 
-  const described = skill.describe(input);
+  const described = skill.describe(input, evidence);
   const payload = JSON.stringify({
     ...described,
     evidence: evidence.map((e) => (e.ok ? { tool: e.tool, ok: true, source: e.source, untrustedData: e.data } : { tool: e.tool, ok: false, failed: e.failed })),

@@ -1,5 +1,5 @@
 /**
- * bun run replay: score the plan state and the alert skill against their replay sets on the live model.
+ * bun run replay: score the plan state, the alert skill and the brief skill against their replay sets on the live model.
  *   LAB_OLLAMA_URL (default http://192.168.50.246:11434), LAB_MODEL (default qwen3:8b), and LLM_GATEWAY_URL plus
  *   LLM_GATEWAY_TOKEN to go through the gateway. Exits 1 below any threshold, and prints how many cases it read.
  */
@@ -10,6 +10,8 @@ import { evaluate, runReplay } from './score.js';
 import { READ_INTENTS } from '../intents.js';
 import { ALERT_CASES, ALERT_THRESHOLDS } from './alertCases.js';
 import { evaluateAlerts, runAlertReplay } from './alertScore.js';
+import { BRIEF_CASES, BRIEF_THRESHOLDS } from './briefCases.js';
+import { evaluateBriefs, runBriefReplay } from './briefScore.js';
 
 const url = process.env.LAB_OLLAMA_URL ?? 'http://192.168.50.246:11434';
 const model = process.env.LAB_MODEL ?? 'qwen3:8b';
@@ -30,4 +32,12 @@ for (const r of alertResults) console.log(`${r.act === r.case.act ? 'ok  ' : 'MI
 console.log(`examined ${a.examined} alert cases on ${model}`);
 console.log(JSON.stringify(a.metrics));
 for (const f of a.failures) console.log(`FAIL: ${f}`);
-process.exit(e.pass && a.pass ? 0 : 1);
+
+// The brief skill, on a fixture for the overview. It gates LAB_SKILL_BRIEF.
+const briefResults = await runBriefReplay(BRIEF_CASES, caller, model);
+const b = evaluateBriefs(briefResults, BRIEF_THRESHOLDS);
+for (const r of briefResults) console.log(`${r.case.mustSay.every((w) => r.brief.toLowerCase().includes(w.toLowerCase())) ? 'ok  ' : 'MISS'} ${String(r.ms).padStart(5)} ms  brief case ${briefResults.indexOf(r) + 1} (${r.case.why})  -> by ${r.by}, ${r.brief.length} characters${r.notes.length ? `, ${r.notes.join('; ')}` : ''}`);
+console.log(`examined ${b.examined} brief cases on ${model}`);
+console.log(JSON.stringify(b.metrics));
+for (const f of b.failures) console.log(`FAIL: ${f}`);
+process.exit(e.pass && a.pass && b.pass ? 0 : 1);
