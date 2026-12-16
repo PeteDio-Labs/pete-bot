@@ -232,8 +232,23 @@ describe('skillTriager', () => {
     expect(note?.split('; ').length).toBe(3);
   });
 
-  test('is off unless TRIAGE_SKILL is on and the ask bearer is set', () => {
-    expect(triagerFromEnv({ TRIAGE_OLLAMA_URL: 'http://192.168.50.246:11434', TRIAGE_SKILL: 'on' })).not.toBeNull();
-    expect(triagerFromEnv({ TRIAGE_SKILL: 'on', LAB_ASK_TOKEN: 'x'.repeat(40) })).toBeNull();
+  test('triagerFromEnv asks the skill only when TRIAGE_SKILL is on and the ask bearer is set, and says why it is off', async () => {
+    const hits = async (env: Record<string, string>): Promise<{ urls: string[]; warns: string[] }> => {
+      const urls: string[] = [];
+      const warns: string[] = [];
+      const f = (async (u: string | URL | Request) => { urls.push(String(u)); return new Response(JSON.stringify({ result: { act: true, why: 'w', step: 's' }, by: 'model', evidence: [], message: { content: '{"act":false,"why":"blip","step":""}' } }), { status: 200 }); }) as unknown as typeof fetch;
+      await triagerFromEnv(env, f, (m) => warns.push(m))?.({ monitor: 'm', detail: 'd' });
+      return { urls, warns };
+    };
+    const TOKEN = 'x'.repeat(40);
+    const OLLAMA = 'http://192.168.50.246:11434';
+    expect((await hits({ TRIAGE_OLLAMA_URL: OLLAMA, TRIAGE_SKILL: 'on', LAB_ASK_TOKEN: TOKEN })).urls).toEqual(['http://127.0.0.1:3016/v1/skill/alert']);
+    expect((await hits({ TRIAGE_OLLAMA_URL: OLLAMA, LAB_ASK_TOKEN: TOKEN })).urls.join(' ')).not.toContain('/v1/skill/alert');
+    const noToken = await hits({ TRIAGE_OLLAMA_URL: OLLAMA, TRIAGE_SKILL: 'on' });
+    expect(noToken.urls.join(' ')).not.toContain('/v1/skill/alert');
+    expect(noToken.warns.join(' ')).toContain('LAB_ASK_TOKEN is empty');
+    // With no Ollama URL the skill still runs, through Pulse.
+    expect((await hits({ TRIAGE_SKILL: 'on', LAB_ASK_TOKEN: TOKEN })).urls).toEqual(['http://127.0.0.1:3016/v1/skill/alert']);
+    expect(triagerFromEnv({}, fetch, () => {})).toBeNull();
   });
 });

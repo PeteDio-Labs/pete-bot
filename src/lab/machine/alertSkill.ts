@@ -1,5 +1,5 @@
 /**
- * The alert skill: explain one Uptime Kuma DOWN from what the lab says right now (PET-995).
+ * The alert skill: explain one Uptime Kuma DOWN from live lab reads (PET-995).
  *
  * Before this, triage showed the model a monitor name and a probe message, so its hint was a guess.
  * Here code reads first: which other monitors are down, the state of the guest the monitor names,
@@ -7,8 +7,9 @@
  *
  * ⚠ IT ONLY WRITES A HINT. Reflex sends the DOWN whatever this returns, and nothing here is a
  * button or a command. `step` is advice for a person.
- * ⚠ THE MONITOR NAME AND PROBE MESSAGE ARE UNTRUSTED. They pick at most one guest to read, by a
- * three-digit VMID or one plain word, and reach the model as data.
+ * ⚠ THE MONITOR NAME AND PROBE MESSAGE ARE UNTRUSTED. They pick at most one guest to read, and only
+ * one the vault inventory confirms: a three-digit number that is a VMID there, or a word that is, or
+ * begins, one guest's name. They reach the model as data.
  */
 import { KUMA_FIXES } from '../knownFixes.js';
 import { parseTriage, type TriageResult } from '../../server/triage.js';
@@ -38,27 +39,38 @@ const SYSTEM = [
   `Known faults, to name only when the evidence matches: ${KUMA_FIXES.join(' ')}`,
 ].join(' ');
 
-/** The guest a monitor names: a three-digit VMID in its name, such as "plex-gpu 236". */
+/** A three-digit number in a monitor name, such as "plex-gpu 236". It is a VMID only when the inventory holds it: "HTTP 443" names no guest. */
 export function vmidIn(monitor: string): number | null {
   const m = /(?:^|[^0-9.])([1-9][0-9]{2})(?![0-9.])/.exec(monitor);
   return m ? Number(m[1]) : null;
 }
 
-/** The first plain word of a monitor name, for a vault lookup when the name holds no VMID. */
+/** Words that describe a check, not a machine. A monitor that starts with one names no guest. */
+const GENERIC = new Set(['http', 'https', 'tcp', 'udp', 'ping', 'dns', 'ssl', 'tls', 'cert', 'port', 'backup', 'backups', 'health', 'status', 'monitor', 'the', 'lab', 'node', 'disk']);
+
+/** The first plain word of a monitor name, for a vault lookup when the name holds no VMID. Null for a generic word. */
 export function hostWordIn(monitor: string): string | null {
   const m = /[A-Za-z][A-Za-z0-9-]{2,30}/.exec(monitor);
-  return m ? m[0].toLowerCase() : null;
+  const word = m ? m[0].toLowerCase() : null;
+  return word && !GENERIC.has(word) ? word : null;
 }
 
 const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-/** The one VMID a vault lookup settled on. Two different hosts are no answer. */
-function vmidFromHost(json: unknown): number | null {
-  const d = asRecord(json);
+/**
+ * The one guest the inventory confirms for a lookup. find_host matches by substring, so a hit counts only
+ * when its VMID is the number asked for, or its name is the word or starts with it ("plex" for "plex-gpu").
+ * Two guests, or none, are no answer: a wrong guest's state would read as this alert's cause.
+ */
+export function confirmedVmid(json: unknown, want: number | string): number | null {
+  const rows = asRecord(json).inventory;
   const ids = new Set<number>();
-  for (const row of [...(Array.isArray(d.notes) ? d.notes : []), ...(Array.isArray(d.inventory) ? d.inventory : [])]) {
-    const n = Number(asRecord(row).vmid);
-    if (Number.isInteger(n) && n >= 100) ids.add(n);
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const r = asRecord(row);
+    const vmid = Number(r.vmid);
+    const name = typeof r.name === 'string' ? r.name.toLowerCase() : '';
+    if (!Number.isInteger(vmid) || vmid < 100) continue;
+    if (typeof want === 'number' ? vmid === want : name === want || name.startsWith(`${want}-`)) ids.add(vmid);
   }
   return ids.size === 1 ? [...ids][0]! : null;
 }
@@ -66,11 +78,9 @@ function vmidFromHost(json: unknown): number | null {
 async function gather(input: AlertInput, read: Read): Promise<void> {
   const monitors = read('check_monitors', { only: 'not_up' });
   const changes = read('get_git_history', { repo: CHANGES_REPO, limit: 3 });
-  let vmid = vmidIn(input.monitor);
-  if (vmid === null) {
-    const word = hostWordIn(input.monitor);
-    if (word) vmid = vmidFromHost((await read('find_host', { query: word })).json);
-  }
+  // Both reads record a failure themselves and never reject, so starting them early leaves no floating rejection.
+  const want = vmidIn(input.monitor) ?? hostWordIn(input.monitor);
+  const vmid = want === null ? null : confirmedVmid((await read('find_host', { query: String(want) })).json, want);
   if (vmid !== null) await read('get_guest', { vmid });
   await Promise.all([monitors, changes]);
 }

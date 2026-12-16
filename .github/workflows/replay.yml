@@ -1,4 +1,4 @@
-# Replay the lab-agent plan state against the live model (PET-995).
+# Replay the lab-agent plan state and the alert skill against the live model (PET-995).
 #
 # Dispatch by hand: Actions > replay > Run workflow. It runs `bun run replay` on the homelab
 # runner, which reaches Ollama on 246, so no Mac or 247 session is needed. It calls no tool,
@@ -6,7 +6,7 @@
 # case, prints how many cases it read, and the job fails below any line in THRESHOLDS
 # (src/lab/machine/replay/cases.ts). LAB_MACHINE=on waits for a green run.
 #
-# One GPU lane: the run takes about a minute of it. Dispatch it when no one is asking lab-agent.
+# One GPU lane: the run takes a minute or two of it. Dispatch it when no one is asking lab-agent.
 name: replay
 
 on:
@@ -49,7 +49,7 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
-      - name: Replay the plan state
+      - name: Replay the plan state and the alert skill
         env:
           LAB_OLLAMA_URL: http://192.168.50.246:11434
           LAB_MODEL: qwen3:8b

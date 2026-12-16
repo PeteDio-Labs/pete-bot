@@ -199,7 +199,7 @@ export function skillTriager(s: SkillSettings, fallback: Triager, fetchImpl: typ
       const evidence = Array.isArray(body.evidence) ? body.evidence.filter((e): e is string => typeof e === 'string') : [];
       return { ...r, evidence, ...(body.by === 'template' ? { by: 'reads' as const } : {}) };
     } catch (err) {
-      warn(`triage: the alert skill gave no hint (${err instanceof Error ? err.message : String(err)}); using plain triage`);
+      warn(`triage: the alert skill gave no hint (${err instanceof Error ? err.message : String(err)}); using the triage behind it`);
       return fallback({ monitor, detail });
     }
   };
@@ -233,19 +233,24 @@ export function limited(t: Triager, max = 2): Triager {
  * calls go through the model gateway and Ollama direct is only the fallback for an unreachable gateway.
  * TRIAGE_HOSTED_FALLBACK=haiku adds the hosted fallback for a local model that failed at the gateway.
  */
-export function triagerFromEnv(env: Record<string, string | undefined> = process.env): Triager | null {
+export function triagerFromEnv(env: Record<string, string | undefined> = process.env, fetchImpl: typeof fetch = fetch, warn: (m: string) => void = console.warn): Triager | null {
+  // TRIAGE_SKILL=on asks Pulse's alert skill first. It needs the ask bearer, and says so when it has none.
+  const token = (env.LAB_ASK_TOKEN ?? '').trim();
+  const wanted = (env.TRIAGE_SKILL ?? '').trim().toLowerCase() === 'on';
+  if (wanted && !token) warn('triage: TRIAGE_SKILL is on but LAB_ASK_TOKEN is empty, so the alert skill is off');
+  const skill = wanted && token ? { url: ((env.LAB_AGENT_URL ?? '').trim() || 'http://127.0.0.1:3016').replace(/\/+$/, ''), token, timeoutMs: SKILL_TIMEOUT_MS } : null;
   const url = (env.TRIAGE_OLLAMA_URL ?? '').trim().replace(/\/+$/, '');
-  if (!/^https?:\/\//.test(url)) return null;
+  if (!/^https?:\/\//.test(url)) {
+    // The skill reaches the model through Pulse, so it works with no plain triage behind it. Its failure is then no hint.
+    return skill ? limited(skillTriager(skill, async () => null, fetchImpl, warn)) : null;
+  }
   const settings = { url, model: (env.TRIAGE_MODEL ?? '').trim() || 'qwen3:8b', timeoutMs: clampTimeout(env.TRIAGE_TIMEOUT_MS) };
-  const direct = ollamaTriager(settings);
+  const direct = ollamaTriager(settings, fetchImpl);
   const gateway = gatewayFromEnv(env.LLM_GATEWAY_URL, env.LLM_GATEWAY_TOKEN);
   // TRIAGE_HOSTED_FALLBACK=haiku turns the hosted fallback on. Any other value, and a missing gateway, leave it off.
   const hosted: HostedFallback | null = (env.TRIAGE_HOSTED_FALLBACK ?? '').trim().toLowerCase() === 'haiku' ? { provider: 'haiku', timeoutMs: 10_000 } : null;
-  const plainTriage = gateway ? gatewayTriager(gateway, settings, direct, fetch, hosted) : direct;
-  // TRIAGE_SKILL=on asks Pulse's alert skill first. It needs the ask bearer; without one the skill stays off.
-  const token = (env.LAB_ASK_TOKEN ?? '').trim();
-  const skill = (env.TRIAGE_SKILL ?? '').trim().toLowerCase() === 'on' && token ? { url: ((env.LAB_AGENT_URL ?? '').trim() || 'http://127.0.0.1:3016').replace(/\/+$/, ''), token, timeoutMs: SKILL_TIMEOUT_MS } : null;
-  return limited(skill ? skillTriager(skill, plainTriage) : plainTriage);
+  const plainTriage = gateway ? gatewayTriager(gateway, settings, direct, fetchImpl, hosted) : direct;
+  return limited(skill ? skillTriager(skill, plainTriage, fetchImpl, warn) : plainTriage);
 }
 
 /** Pulse stops its alert skill at 20 s. Reflex waits a little longer, then uses plain triage. */

@@ -20,6 +20,7 @@ export function fixtureTools(c: AlertCase): Map<string, LabTool> {
   const tools: LabTool[] = [
     { name: 'check_monitors', description: '', input: z.object({ only: z.string() }), run: async () => ({ source: `40 monitors from Uptime Kuma status page "lab", ${c.notUp} not up`, data: { monitors: down } }) },
     { name: 'get_git_history', description: '', input: z.object({ repo: z.string(), limit: z.number() }), run: async () => ({ source: `${c.changes.length} commits from petedio-iac`, data: { commits: c.changes.map((subject) => ({ subject })) } }) },
+    { name: 'find_host', description: '', input: z.object({ query: z.string() }), run: async () => ({ source: '34 inventory rows from the vault', data: { notes: [], inventory: c.guest ? [{ vmid: c.guest.vmid, name: c.guest.name }] : [] } }) },
     ...(c.guest
       ? [{ name: 'get_guest', description: '', input: z.object({ vmid: z.number() }), run: async () => ({ source: `guest ${c.guest!.vmid} from Proxmox cluster/resources`, data: { vmid: c.guest!.vmid, name: c.guest!.name, status: c.guest!.status } }) }]
       : []),

@@ -34,8 +34,8 @@ export interface SkillRow {
 }
 
 /**
- * Every skill Pulse has. A test fails when a gathered skill is missing from this table, so a skill
- * cannot ship without a row, a switch and replay cases.
+ * Every skill Pulse has. Add a row with the skill: skills.test.ts checks that the alert skill's row
+ * matches it and that no two rows share a name or a switch.
  */
 export const SKILLS: readonly SkillRow[] = [
   { name: 'media', trigger: 'chat', kind: 'planned', switch: 'LAB_MACHINE', what: 'Answers a media question: plan, validate, act, check, report (machine.ts).' },
@@ -127,10 +127,13 @@ export async function runSkill<I, O>(
     } else {
       const r = await callTool(tool, args);
       if (r.ok) {
-        const src = /"source":\s*"([^"]{0,200})/.exec(r.text)?.[1];
+        // The regex stops at an escaped quote, so it is only the fallback for a capped result that does not parse.
+        let src = /"source":\s*"([^"]{0,200})/.exec(r.text)?.[1];
         let json: unknown;
         try {
-          json = (JSON.parse(r.text) as { data?: unknown }).data;
+          const parsed = JSON.parse(r.text) as { source?: unknown; data?: unknown };
+          json = parsed.data;
+          if (typeof parsed.source === 'string') src = parsed.source.slice(0, 200);
         } catch {
           // A capped result may not parse. The text still reaches the model, cut.
         }

@@ -25,13 +25,15 @@ export const ALERT_CASES: readonly AlertCase[] = [
   { monitor: 'vault 223', detail: 'certificate expires in 5 days', notUp: 1, guest: { vmid: 223, name: 'vault', status: 'running' }, changes: ['Fix a typo in the docs', 'Add a Kuma monitor for bazarr', 'Bump the runner image'], act: true, why: 'an expiring certificate needs action' },
   { monitor: 'authentik-standby 119', detail: 'connect ECONNREFUSED 192.168.50.119:9000', notUp: 1, guest: { vmid: 119, name: 'authentik', status: 'stopped' }, changes: ['Stop the Authentik standby after the cutover to AWS', 'Fix a typo in the docs', 'Bump the runner image'], act: true, why: 'the known fault: a standby stopped on purpose; the step is to repoint or pause the monitor' },
   { monitor: 'radarr 105', detail: 'timeout of 10000ms exceeded', notUp: 1, guest: { vmid: 105, name: 'radarr', status: 'running' }, changes: ['Fix a typo in the docs', 'Add a Kuma monitor for bazarr', 'Bump the runner image'], act: true, why: 'nothing shows a cause, so the hint says what to check first' },
+  { monitor: 'pete-bot 237', detail: '503 Service Unavailable: the service is restarting', notUp: 1, guest: { vmid: 237, name: 'pete-bot', status: 'running' }, changes: ['Deploy pete-bot: restart the service after the merge', 'Fix a typo in the docs', 'Bump the runner image'], act: false, why: 'a restart already under way needs no action' },
+  { monitor: 'sonarr 104', detail: 'Monitor paused: the nightly backup window is open and the guest restarts when it ends', notUp: 1, guest: { vmid: 104, name: 'sonarr', status: 'running' }, changes: ['Fix a typo in the docs', 'Add a Kuma monitor for bazarr', 'Bump the runner image'], act: false, why: 'a planned window that ends itself needs no action' },
 ];
 
 /** The bar for turning LAB_SKILL_ALERT on. */
 export const ALERT_THRESHOLDS = {
   /** Replies that parse as the three fields. */
   parseRate: 0.95,
-  /** Cases whose act decision matches. */
+  /** Cases whose act decision matches. Two of the eight need no action, so a model that always says act scores 0.75 and fails. */
   actAccuracy: 0.8,
   /** Cases where the check kept the model's words. Below this the skill is mostly its template. */
   keptRate: 0.7,
