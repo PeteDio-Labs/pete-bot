@@ -488,6 +488,8 @@ holds an Anthropic key. `LAB_PROVIDER=gateway` is refused at Pulse's startup.
 | `UPDATES_REPO` | No | `PeteDio-Labs/petedio-media-iac` | Repo that holds the update workflow |
 | `UPDATES_WORKFLOW` | No | `media-updates.yml` | The workflow `/update` dispatches |
 | `GITHUB_KEYS_TOKEN` | No | — | Token the dashboard's Secrets API dispatches `keys.yml` with. Fine-grained, limited to `PeteDio-Labs/petedio-iac`, Actions read and write. With `KEYS_ADMIN_EMAILS`, it turns `/api/keys` on; either one empty leaves it answering 404 |
+| `LAB_ACTION_APP_ID`, `LAB_ACTION_INSTALLATION_ID`, `LAB_ACTION_APP_KEY_PATH` | No | — | The GitHub App the DOWN alert's restart card dispatches `lab-action.yml` with (PET-1069). The App holds Actions write on `PeteDio-Labs/petedio-iac` only, and Reflex mints a one-hour installation token from its key for each tap. All three must be set, or the card is off. The restart still waits on your tap on the `lab-write` environment |
+| `LAB_RESTART_VMIDS` | No | `222` | Guests the restart card may name, comma-separated three-digit VMIDs. The workflow's own table (`scripts/lab-guest-restart.py`) must also hold the guest |
 | `KEYS_ADMIN_EMAILS` | No | — | Comma-separated emails allowed to use `/api/keys`. They must also pass the dashboard's Access check |
 | `LOKI_URL` | No | — | Loki base URL. With it, the dashboard feed carries an `llm` section read from `{job="llm-gateway"}` (the last 24 hours, cached for a minute), and the Health tab lists the newest model calls. Empty leaves the table out. The records hold lengths and hashes, never text |
 | `KEYS_REPO`, `KEYS_WORKFLOW` | No | `PeteDio-Labs/petedio-iac`, `keys.yml` | The workflow the Secrets API dispatches |
