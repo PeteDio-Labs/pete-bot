@@ -213,7 +213,7 @@ async function runMachineInner(
           if (!closed) toolCalls.push({ name: s.tool, ok: r.ok });
           if (r.ok) {
             if (s.tool === 'ask_doctor') {
-              try { doctorData = (JSON.parse(r.text) as { data?: unknown }).data; } catch { /* a result that does not parse proposes nothing */ }
+              try { doctorData = (JSON.parse(r.text) as { data?: unknown }).data; } catch { notes.push('no search card: the doctor result did not parse'); }
             }
             const src = /"source":\s*"([^"]{0,200})/.exec(r.text)?.[1];
             return { tool: s.tool, ok: true, source: src, data: r.text.slice(0, RESULT_CHARS) };
@@ -269,7 +269,17 @@ async function runMachineInner(
         notes.push(`no search card: ${decision.why}`);
       } else {
         emit('propose', { title: plan.title });
-        const r = await callTool(search, { action: 'download', title: plan.title, ...(plan.season !== undefined ? { season: plan.season } : {}) });
+        // The deadline covers this step too: a slow library call or dry run must not return after the caller gave up.
+        const timedOut = new Promise<'aborted'>((res) => {
+          if (signal?.aborted) res('aborted');
+          signal?.addEventListener('abort', () => res('aborted'), { once: true });
+        });
+        const raced = await Promise.race([callTool(search, { action: 'download', title: plan.title, ...(plan.season !== undefined ? { season: plan.season } : {}) }), timedOut]);
+        if (raced === 'aborted') {
+          notes.push('no search card: the deadline passed');
+          return finish(answer, anyFailed);
+        }
+        const r = raced;
         const card = r.ok ? proposalFrom(r.text) : null;
         if (card) {
           proposals.push(card);

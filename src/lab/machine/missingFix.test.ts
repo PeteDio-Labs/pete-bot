@@ -25,13 +25,16 @@ describe('searchIsNextStep', () => {
     expect(searchIsNextStep({ findings: healthy }).propose).toBe(false);
   });
   it('treats junk as no', () => {
-    for (const j of [null, undefined, 'x', {}, { findings: 'x' }]) expect(searchIsNextStep(j).propose).toBe(false);
+    for (const j of [null, undefined, 'x', '{"findings":[', {}, { findings: 'x' }]) expect(searchIsNextStep(j).propose).toBe(false);
   });
 });
 
 describe('proposalFrom', () => {
   it('reads the proposal from the tool JSON and refuses anything else', () => {
-    expect(proposalFrom(JSON.stringify({ data: { proposal: { action: 'download', title: 'X' } } }))?.action).toBe('download');
+    expect(proposalFrom(JSON.stringify({ data: { proposal: { action: 'download', title: 'X', confirm: true } } }))?.action).toBe('download');
+    // A choose card has no Confirm button, so it is not a search card.
+    expect(proposalFrom(JSON.stringify({ data: { proposal: { action: 'choose', label: 'Which?', options: [], confirm: false } } }))).toBeNull();
+    expect(proposalFrom(JSON.stringify({ data: { proposal: { action: 'download', title: 'X', confirm: false } } }))).toBeNull();
     expect(proposalFrom('not json')).toBeNull();
     expect(proposalFrom(JSON.stringify({ data: {} }))).toBeNull();
   });
@@ -74,5 +77,36 @@ describe('missing intent ends in a search card', () => {
     expect(out.result.proposals).toEqual([]);
     expect(out.result.answer).not.toContain('Tap Confirm');
     expect((out.result.toolErrors ?? []).some((e) => e.name === 'request_action')).toBe(true);
+  });
+  it('adds no card and no Confirm line when the library answers with a choose card', async () => {
+    const choose: Proposal = { action: 'choose', label: 'Did you mean Andor?', options: [{ label: 'Andor', reply: 'Download the series Andor' }, { label: 'Andor 2', reply: 'Download the series Andor 2' }], confirm: false };
+    const out = await run([...healthy, f('trace_request', 'attention')], async () => ({ source: 'library', data: { proposal: choose } }));
+    if (out.kind !== 'done') throw new Error('expected done');
+    expect(out.result.proposals).toEqual([]);
+    expect(out.result.answer).not.toContain('Tap Confirm');
+  });
+  it('adds no card when the doctor result is cut to a string', async () => {
+    const tools = new Map([['ask_doctor', tool('ask_doctor', async () => ({ source: 'doctor', data: '{"findings":[{"check":"check_storage_po' }))], ['request_action', tool('request_action', async () => ({ source: 'l', data: { proposal: card } }))]]);
+    const out = await runMachine('why is Andor season 2 missing', tools, scripted([planMissing, text('Cut.')]), 'qwen', new AbortController().signal);
+    if (out.kind !== 'done') throw new Error('expected done');
+    expect(out.result.proposals).toEqual([]);
+    expect(out.result.machine.notes.join(' ')).toContain('cut');
+  });
+  it('gives up the card at the deadline and keeps the answer', async () => {
+    const c = new AbortController();
+    const tools = new Map([
+      ['ask_doctor', tool('ask_doctor', async () => ({ source: 'doctor', data: { examined: 6, unreadable: 0, summary: 's', findings: [...healthy, f('trace_request', 'attention')] } }))],
+      ['request_action', tool('request_action', () => new Promise(() => { setTimeout(() => c.abort(), 5); }))],
+    ]);
+    const out = await runMachine('why is Andor season 2 missing', tools, scripted([planMissing, text('Season 2 has no file.')]), 'qwen', c.signal);
+    if (out.kind !== 'done') throw new Error('expected done');
+    expect(out.result.proposals).toEqual([]);
+    expect(out.result.answer).toContain('Season 2 has no file.');
+  });
+  it('runs fine when request_action is not offered', async () => {
+    const tools = new Map([['ask_doctor', tool('ask_doctor', async () => ({ source: 'doctor', data: { examined: 6, unreadable: 0, summary: 's', findings: [...healthy, f('trace_request', 'attention')] } }))]]);
+    const out = await runMachine('why is Andor season 2 missing', tools, scripted([planMissing, text('Season 2 has no file.')]), 'qwen', new AbortController().signal);
+    if (out.kind !== 'done') throw new Error('expected done');
+    expect(out.result.proposals).toEqual([]);
   });
 });

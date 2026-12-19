@@ -23,6 +23,8 @@ export type SearchDecision = { propose: true } | { propose: false; why: string }
 
 /** True only when every stack check was read and is ok, and the title's own check flagged something. */
 export function searchIsNextStep(data: unknown): SearchDecision {
+  // A capped result keeps valid JSON but turns `data` into a string prefix. That is "not read whole", not "not reported".
+  if (typeof data === 'string') return { propose: false, why: 'the doctor result was cut, so it was not read whole' };
   const d = (data && typeof data === 'object' ? data : {}) as DoctorData;
   const findings = Array.isArray(d.findings) ? d.findings : [];
   const status = (check: string): unknown => findings.find((f) => f.check === check)?.status;
@@ -41,7 +43,9 @@ export function searchIsNextStep(data: unknown): SearchDecision {
 export function proposalFrom(text: string): Proposal | null {
   try {
     const p = (JSON.parse(text) as { data?: { proposal?: Proposal } }).data?.proposal;
-    return p && typeof p === 'object' && typeof (p as { action?: unknown }).action === 'string' ? p : null;
+    // Only a search card with a Confirm button counts. A "choose" card (a typo or an ambiguous title) has
+    // no Confirm, so the machine must not say "Tap Confirm" over it.
+    return p && typeof p === 'object' && p.action === 'download' && p.confirm === true ? p : null;
   } catch {
     return null;
   }
