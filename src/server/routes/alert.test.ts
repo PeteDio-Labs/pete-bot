@@ -680,6 +680,55 @@ describe('triage hint (PET-964)', () => {
     expect(embed.data.description).toContain('restart the unit');
   });
 
+  describe('restart card (PET-1069)', () => {
+    const SAVED = { ...config.labAction };
+    afterEach(() => Object.assign(config.labAction, SAVED));
+    const rowsOf = (call: unknown[]) => (call[0] as { components?: unknown[] }).components;
+    const offered = async () => ({ ...(await act()), restartVmid: 222 });
+
+    it('adds one Confirm row when the reads name a running guest on the restart list, and says what Confirm does', async () => {
+      Object.assign(config.labAction, { token: 'tok', restartVmids: [222] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, offered);
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      expect(d.edit).toHaveBeenCalledTimes(1);
+      expect(rowsOf(d.edit.mock.calls[0]!)).toHaveLength(1);
+      const embed = (d.edit.mock.calls[0]![0] as { embeds: { data: { description: string } }[] }).embeds[0]!;
+      expect(embed.data.description).toContain('restart of guest 222');
+      expect(embed.data.description).toContain('lab-write');
+    });
+    it('adds no row with no token, for a guest off the list, or when the alert says no action', async () => {
+      const cases: Array<[string, Partial<typeof config.labAction>, () => Promise<{ act: boolean; why: string; step: string; restartVmid: number }>]> = [
+        ['no token', { token: '', restartVmids: [222] }, offered],
+        ['off the list', { token: 'tok', restartVmids: [236] }, offered],
+        ['no action', { token: 'tok', restartVmids: [222] }, async () => ({ act: false, why: 'blip', step: '', restartVmid: 222 })],
+      ];
+      for (const [, cfg, t] of cases) {
+        reset();
+        Object.assign(config.labAction, SAVED, cfg);
+        const d = fakeDiscord();
+        const app = await appWithTriager(d.client, t);
+        await post(app, downPayload('bazarr')).expect(200);
+        await nap(30);
+        for (const c of d.edit.mock.calls) expect(rowsOf(c)).toEqual([]);
+        expect(d.send.mock.calls.every((c) => !((c as unknown[])[0] as { components?: unknown[] }).components?.length)).toBe(true);
+      }
+    });
+    it('removes the row when the incident recovers', async () => {
+      Object.assign(config.labAction, { token: 'tok', restartVmids: [222] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, offered);
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      await post(app, upPayload('bazarr')).expect(200);
+      await nap(30);
+      const last = d.edit.mock.calls.at(-1)!;
+      expect(d.edit.mock.calls.length).toBeGreaterThan(1);
+      expect(rowsOf(last)).toEqual([]);
+    });
+  });
+
   it('adds no hint when the model says no action, or fails', async () => {
     const d = fakeDiscord();
     const app = await appWithTriager(d.client, async () => ({ act: false, why: 'blip', step: '' }));

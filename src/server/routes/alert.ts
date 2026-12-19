@@ -46,6 +46,8 @@ import { scheduleDecider, type MaintenanceDecider } from '../decider.js';
 import { addSample, deadlineMs, stats } from '../baseline.js';
 import { alertShortId, recordAlert, standaloneAlertId } from '../alertLog.js';
 import { TRIAGE_BUSY, triageNote, type Triager } from '../triage.js';
+import { mediaPending, proposalRow } from '../../media/actions.js';
+import type { Proposal } from '../../lab/tools/propose.js';
 
 /** Discord refuses an embed description over 4096 characters. Leave room for the code block of a single monitor. */
 const DESCRIPTION_BUDGET = 3800;
@@ -139,10 +141,11 @@ function stampStandalone(embed: Embed, kind: 'down' | 'up' | 'info', monitor: st
   return () => recordAlert(kind, id, [monitor], detail);
 }
 
-async function editInPlace(dm: DMChannel, messageId: string, embed: Embed): Promise<boolean> {
+async function editInPlace(dm: DMChannel, messageId: string, embed: Embed, components: ReturnType<typeof proposalRow>[] = []): Promise<boolean> {
   try {
     const message = await dm.messages.fetch(messageId);
-    await message.edit({ embeds: [embed] });
+    // Every edit says which buttons the message keeps. An empty list removes them, so a recovered incident has none.
+    await message.edit({ embeds: [embed], components });
     return true;
   } catch (err) {
     // The message was deleted, or Discord refused. Falling back to a fresh send keeps
@@ -189,9 +192,19 @@ export function createAlertHandler(
     });
     return run;
   }
+  /**
+   * The restart card (PET-1069): one Confirm and Cancel row per incident message, kept while a monitor is still down and
+   * the pending proposal is alive. The button names a random id, so a forged button cannot name another guest.
+   */
+  const restartCards = new Map<string, string>();
+  const rowsFor = (batch: AlertBatch): ReturnType<typeof proposalRow>[] => {
+    const id = restartCards.get(batch.id);
+    if (!id || !mediaPending.peek(id)) return [];
+    return Object.values(batch.monitors).some((m) => m.recoveredAt === undefined) ? [proposalRow(id)] : [];
+  };
   const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
     serial(batch.id, async () => {
-      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail));
+      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail), rowsFor(batch));
       if (ok) recordBatch(batch, detail);
       return ok;
     });
@@ -220,14 +233,23 @@ export function createAlertHandler(
           hinting.delete(key);
           return;
         }
-        const hint = triageNote(result);
+        let hint = triageNote(result);
         if (!hint) return;
+        // Offered only when Pulse's reads name a running guest, this host has a token and lists the guest, and the
+        // alert says to act. The tap starts a request that still waits on Pedro's lab-write approval.
+        const vmid = result?.act ? result.restartVmid : undefined;
+        const offer = vmid !== undefined && config.labAction.token !== '' && config.labAction.restartVmids.includes(vmid) ? vmid : undefined;
+        if (offer !== undefined) hint += `\nTap Confirm to start a restart of guest ${offer}. You then approve it on GitHub (lab-write), and it runs only while this monitor stays down.`;
         await serial(batchId, async () => {
           const batch = activeBatches().find((b) => b.id === batchId);
           const state = batch?.monitors[monitor];
           if (!batch?.messageId || !state || state.recoveredAt !== undefined || state.note) return;
           setNote(batchId, monitor, hint);
-          if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail)))) {
+          if (offer !== undefined && !restartCards.has(batchId)) {
+            const proposal: Proposal = { action: 'guest_restart', vmid: offer, label: `Start a restart of guest ${offer}`, confirm: true };
+            restartCards.set(batchId, mediaPending.add(proposal));
+          }
+          if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail), rowsFor(batch)))) {
             setNote(batchId, monitor, '');
             hinting.delete(key);
           }
