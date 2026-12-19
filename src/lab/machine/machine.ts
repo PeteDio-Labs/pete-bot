@@ -9,7 +9,7 @@
  * ⚠ A TOOL ERROR NEVER REACHES THE MODEL AS TEXT. check turns it into a class (auth, timeout,
  * refused, empty, other). The text stays in `toolErrors` for the journal.
  * ⚠ WRITES ARE NOT HERE. A write intent returns `handoff`, and the caller runs the original loop,
- * which keeps the dry run and the Confirm tap. The propose state is a later slice.
+ * which keeps the dry run and the Confirm tap. One propose step exists (missingFix.ts, PET-1069): the missing intent ends in a search card.
  * ⚠ HARD CAPS: MAX_REPLANS replans, MAX_MODEL_CALLS model calls, and the caller's abort signal.
  */
 import { callTool, type LabTool } from '../tools/index.js';
@@ -19,6 +19,7 @@ import { currentRequestId } from '../../utils/requestId.js';
 import { classifyError, type StepRecord } from './check.js';
 import { READ_INTENTS, isReadIntent } from './intents.js';
 import { explainPlanFailure, parsePlan, validatePlan, type Plan } from './plan.js';
+import { proposalFrom, searchIsNextStep } from './missingFix.js';
 
 export const MAX_REPLANS = 2;
 /** Plan (and one parse retry), two replans, and one report. */
@@ -35,7 +36,7 @@ const plain = (tool: string): string => tool.replace(/_/g, ' ');
 
 class DeadlineError extends Error {}
 
-export type State = 'plan' | 'validate' | 'act' | 'check' | 'report';
+export type State = 'plan' | 'validate' | 'act' | 'check' | 'report' | 'propose';
 export interface StateEvent {
   state: State;
   requestId?: string;
@@ -136,6 +137,8 @@ async function runMachineInner(
   let intent = 'unknown';
   // Set when the deadline wins the race in act: a tool that finishes later must not change a result already returned.
   let closed = false;
+  // The doctor's own JSON, kept whole: the capped copy in `records` can stop mid-object.
+  let doctorData: unknown;
   const emit = (state: State, detail: Record<string, unknown> = {}) => opts.onState?.({ state, requestId: currentRequestId(), ...detail });
 
   const finish = (answer: string, incomplete: boolean): MachineResult => ({
@@ -209,6 +212,9 @@ async function runMachineInner(
           const r = tool ? await callTool(tool, s.args) : ({ ok: false, error: `no tool named ${s.tool}` } as const);
           if (!closed) toolCalls.push({ name: s.tool, ok: r.ok });
           if (r.ok) {
+            if (s.tool === 'ask_doctor') {
+              try { doctorData = (JSON.parse(r.text) as { data?: unknown }).data; } catch { /* a result that does not parse proposes nothing */ }
+            }
             const src = /"source":\s*"([^"]{0,200})/.exec(r.text)?.[1];
             return { tool: s.tool, ok: true, source: src, data: r.text.slice(0, RESULT_CHARS) };
           }
@@ -253,6 +259,28 @@ async function runMachineInner(
       const names = BANNED_PHRASE.test(said) || banned.some((b) => new RegExp(`\\b${b.toLowerCase()}\\b`).test(lower));
       answer = !said || names ? template() : said;
       if (names) notes.push('report named a tool; used the template');
+    }
+    // PROPOSE: only for "why is X missing", only when the doctor found the stack healthy and the title missing.
+    // The card comes from request_action, so its dry run and library match apply. Nothing runs until a tap.
+    const search = tools.get('request_action');
+    if (intent === 'missing' && plan.title && search && doctorData !== undefined) {
+      const decision = searchIsNextStep(doctorData);
+      if (!decision.propose) {
+        notes.push(`no search card: ${decision.why}`);
+      } else {
+        emit('propose', { title: plan.title });
+        const r = await callTool(search, { action: 'download', title: plan.title, ...(plan.season !== undefined ? { season: plan.season } : {}) });
+        const card = r.ok ? proposalFrom(r.text) : null;
+        if (card) {
+          proposals.push(card);
+          toolCalls.push({ name: 'request_action', ok: true });
+          answer = `${answer}\n\nThe stack looks healthy, so a search is the next step. Tap Confirm to run it.`;
+        } else {
+          toolCalls.push({ name: 'request_action', ok: false });
+          if (!r.ok) toolErrors.push({ name: 'request_action', error: r.error.slice(0, MAX_ERROR_CHARS) });
+          notes.push('no search card: the library did not give one');
+        }
+      }
     }
     return finish(answer, anyFailed);
   } catch (err) {
