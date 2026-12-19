@@ -63,9 +63,10 @@ export class PendingStore {
 
 export const mediaPending = new PendingStore();
 
-export function proposalRow(id: string): ActionRowBuilder<ButtonBuilder> {
+/** `confirmLabel` names what the tap does (the restart card puts its guest here), so the target stays on the button when a long message drops its hints. */
+export function proposalRow(id: string, confirmLabel = 'Confirm'): ActionRowBuilder<ButtonBuilder> {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`${MEDIA_BUTTON_PREFIX}:ok:${id}`).setLabel('Confirm').setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`${MEDIA_BUTTON_PREFIX}:ok:${id}`).setLabel(confirmLabel).setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId(`${MEDIA_BUTTON_PREFIX}:no:${id}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary),
   );
 }

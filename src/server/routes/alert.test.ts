@@ -747,6 +747,15 @@ describe('triage hint (PET-964)', () => {
       expect(last).toContain('restart of guest 236');
       expect(last).not.toContain('restart of guest 222');
     });
+    it('names the guest on the Confirm button, so the target survives a message that drops its hints', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, offered);
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      const row = (d.edit.mock.calls.at(-1)![0] as { components: { toJSON(): { components: { label: string }[] } }[] }).components[0]!.toJSON();
+      expect(row.components.map((c) => c.label)).toEqual(['Confirm: restart guest 222', 'Cancel']);
+    });
     it('removes an invitation restored from disk after a restart, before it offers another guest', async () => {
       Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222, 236] });
       const { mediaPending } = await import('../../media/actions.js');

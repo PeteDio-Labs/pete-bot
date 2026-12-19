@@ -197,7 +197,7 @@ export function createAlertHandler(
    * The restart card (PET-1069): one Confirm and Cancel row per incident message, kept while a monitor is still down and
    * the pending proposal is alive. The button names a random id, so a forged button cannot name another guest.
    */
-  const restartCards = new Map<string, { id: string; monitor: string; hint: string }>();
+  const restartCards = new Map<string, { id: string; monitor: string; hint: string; vmid: number }>();
   /**
    * Drops a card: its pending proposal goes too, so an old button that stays on a message says it expired. The monitor's
    * note goes back to the hint without "Tap Confirm", so a later card for another guest is never shown beside a stale invitation.
@@ -231,7 +231,8 @@ export function createAlertHandler(
       dropCard(batch.id);
       return [];
     }
-    return [proposalRow(card.id)];
+    // The button names its guest. A long incident drops every hint, and the Confirm must still say what it starts.
+    return [proposalRow(card.id, `Confirm: restart guest ${card.vmid}`)];
   };
   const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
     serial(batch.id, async () => {
@@ -285,7 +286,7 @@ export function createAlertHandler(
           if (offer !== undefined && !restartCards.has(batchId)) {
             stripInvites(batch);
             const proposal: Proposal = { action: 'guest_restart', vmid: offer, label: `Start a restart of guest ${offer}`, confirm: true };
-            restartCards.set(batchId, { id: mediaPending.add(proposal), monitor, hint });
+            restartCards.set(batchId, { id: mediaPending.add(proposal), monitor, hint, vmid: offer });
             invited = true;
           }
           setNote(batchId, monitor, invited ? `${hint}\nTap Confirm to start a restart of guest ${offer}. You then approve it on GitHub (lab-write), and it runs only while this monitor stays down.` : hint);
