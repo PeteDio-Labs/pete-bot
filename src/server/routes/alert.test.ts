@@ -747,6 +747,26 @@ describe('triage hint (PET-964)', () => {
       expect(last).toContain('restart of guest 236');
       expect(last).not.toContain('restart of guest 222');
     });
+    it('removes an invitation restored from disk after a restart, before it offers another guest', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222, 236] });
+      const { mediaPending } = await import('../../media/actions.js');
+      const { setNote } = await import('../alertStore.js');
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, async ({ monitor }: { monitor: string }) => ({ ...(await act()), restartVmid: monitor === 'bazarr' ? 222 : 236 }));
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      const text = (call: unknown[]) => (call[0] as { embeds: { data: { description: string } }[] }).embeds[0]!.data.description;
+      const row = (d.edit.mock.calls.at(-1)![0] as { components: { toJSON(): { components: { custom_id: string }[] } }[] }).components[0]!.toJSON();
+      // A restart of Reflex: the card and its proposal are gone, and the note with its invitation came back from disk.
+      mediaPending.take(row.components[0]!.custom_id.split(':')[2]!);
+      const batch = activeBatches()[0]!;
+      setNote(batch.id, 'bazarr', `${batch.monitors.bazarr!.note ?? ''}\nTap Confirm to start a restart of guest 222. You then approve it on GitHub (lab-write), and it runs only while this monitor stays down.`);
+      await post(app, downPayload('plex')).expect(200);
+      await nap(30);
+      const last = text(d.edit.mock.calls.at(-1)!);
+      expect(last).toContain('restart of guest 236');
+      expect(last).not.toContain('restart of guest 222');
+    });
     it('drops the row when the monitor that earned it recovers while another is still down', async () => {
       Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
       const d = fakeDiscord();

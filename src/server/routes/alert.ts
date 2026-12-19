@@ -210,9 +210,22 @@ export function createAlertHandler(
     }
     restartCards.delete(batchId);
   };
+  /**
+   * Removes every "Tap Confirm" invitation from a batch's notes. The invitation is saved with the note, and a restart of
+   * Reflex loses the card it pointed to, so a restored invitation has no button behind it and must not sit beside a new one.
+   */
+  const INVITE = /\nTap Confirm to start a restart of guest \d+\..*$/s;
+  const stripInvites = (batch: AlertBatch): void => {
+    for (const [monitor, st] of Object.entries(batch.monitors)) {
+      if (st.note && INVITE.test(st.note)) setNote(batch.id, monitor, st.note.replace(INVITE, ''));
+    }
+  };
   const rowsFor = (batch: AlertBatch): ReturnType<typeof proposalRow>[] => {
     const card = restartCards.get(batch.id);
-    if (!card) return [];
+    if (!card) {
+      stripInvites(batch);
+      return [];
+    }
     // The row belongs to the monitor that earned it. Once that one recovers, or the proposal expired or was used, it goes.
     if (!mediaPending.peek(card.id) || batch.monitors[card.monitor]?.recoveredAt !== undefined) {
       dropCard(batch.id);
@@ -270,6 +283,7 @@ export function createAlertHandler(
           // confirm a guest the button does not start.
           let invited = false;
           if (offer !== undefined && !restartCards.has(batchId)) {
+            stripInvites(batch);
             const proposal: Proposal = { action: 'guest_restart', vmid: offer, label: `Start a restart of guest ${offer}`, confirm: true };
             restartCards.set(batchId, { id: mediaPending.add(proposal), monitor, hint });
             invited = true;
