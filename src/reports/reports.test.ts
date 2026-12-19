@@ -448,6 +448,18 @@ describe('ReportRunner', () => {
     expect(sent.every((t) => t.length < 600)).toBe(true);
     expect(sent.join('\n')).toContain('The full list is on the dashboard.');
   });
+  it('keeps an INCOMPLETE sweep on the dashboard and sends no DM', async () => {
+    const sent: string[] = [];
+    const kept: string[] = [];
+    const gh = fakeGh();
+    const base = gh.get.bind(gh);
+    gh.get = async (...a: Parameters<typeof base>) => { if (String(a[0]).includes('pulls')) throw new Error('HTTP 502'); return base(...a); };
+    const r = new ReportRunner({ settings: settings(dir()), github: gh, plane: null, sender: { send: async (t) => void sent.push(t) }, log, now: () => AT, dm: false, keep: (rec) => (kept.push(rec.name), true) });
+    await r.run('sweep', { markRun: false });
+    expect(kept).toEqual(['sweep']);
+    expect(sent).toEqual([]);
+    expect(r.status().last.sweep?.incomplete).toBe(true);
+  });
   it('still sends a failed report as a DM when the DMs are off', async () => {
     const sent: string[] = [];
     const gh = fakeGh();

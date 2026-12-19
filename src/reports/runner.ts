@@ -230,7 +230,8 @@ export class ReportRunner {
       if (!kept) this.d.log.warn(`[Reports] ${name} was not kept for the dashboard, so it goes out as a DM`);
     }
     // ⚠ An INCOMPLETE report is loud: it is kept and also sent, because a partial read must not hide in a page.
-    const sendToo = kept && incomplete;
+    // The sweep is a housekeeping list that never needs Pedro, so an incomplete read stays on the dashboard (Pedro, 2026-12-11).
+    const sendToo = kept && incomplete && name !== 'sweep';
     if (kept) detail = `kept for the dashboard${incomplete ? `, incomplete (DM sent): ${incompleteReason(text)}` : ''}`;
     try {
       if (!kept) for (const part of chunk(text)) await this.d.sender.send(part);
