@@ -444,6 +444,9 @@ describe('ReportRunner', () => {
     expect(r.status().last.morning?.incomplete).toBe(true);
     expect(kept.length).toBeGreaterThan(0);
     expect(sent.some((t) => t.includes('INCOMPLETE'))).toBe(true);
+    // The DM is a short pointer, not the whole report.
+    expect(sent.every((t) => t.length < 600)).toBe(true);
+    expect(sent.join('\n')).toContain('The full list is on the dashboard.');
   });
   it('still sends a failed report as a DM when the DMs are off', async () => {
     const sent: string[] = [];
