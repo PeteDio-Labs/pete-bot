@@ -197,11 +197,17 @@ export function createAlertHandler(
    * The restart card (PET-1069): one Confirm and Cancel row per incident message, kept while a monitor is still down and
    * the pending proposal is alive. The button names a random id, so a forged button cannot name another guest.
    */
-  const restartCards = new Map<string, { id: string; monitor: string }>();
-  /** Drops a card: its pending proposal goes too, so an old button that stays on a message says it expired. */
+  const restartCards = new Map<string, { id: string; monitor: string; hint: string }>();
+  /**
+   * Drops a card: its pending proposal goes too, so an old button that stays on a message says it expired. The monitor's
+   * note goes back to the hint without "Tap Confirm", so a later card for another guest is never shown beside a stale invitation.
+   */
   const dropCard = (batchId: string): void => {
     const card = restartCards.get(batchId);
-    if (card) mediaPending.take(card.id);
+    if (card) {
+      mediaPending.take(card.id);
+      setNote(batchId, card.monitor, card.hint);
+    }
     restartCards.delete(batchId);
   };
   const rowsFor = (batch: AlertBatch): ReturnType<typeof proposalRow>[] => {
@@ -216,7 +222,9 @@ export function createAlertHandler(
   };
   const editBatch = (dm: DMChannel, batch: AlertBatch, detail: string): Promise<boolean> =>
     serial(batch.id, async () => {
-      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail), rowsFor(batch));
+      // The rows first: retiring a card rewrites the note the render below shows.
+      const rows = rowsFor(batch);
+      const ok = await editInPlace(dm, batch.messageId!, renderBatch(batch, detail), rows);
       // A failed edit sends a fresh message with no row, so the old message keeps its button. Expire the card so that button says so.
       if (!ok) dropCard(batch.id);
       if (ok) recordBatch(batch, detail);
@@ -263,11 +271,12 @@ export function createAlertHandler(
           let invited = false;
           if (offer !== undefined && !restartCards.has(batchId)) {
             const proposal: Proposal = { action: 'guest_restart', vmid: offer, label: `Start a restart of guest ${offer}`, confirm: true };
-            restartCards.set(batchId, { id: mediaPending.add(proposal), monitor });
+            restartCards.set(batchId, { id: mediaPending.add(proposal), monitor, hint });
             invited = true;
           }
           setNote(batchId, monitor, invited ? `${hint}\nTap Confirm to start a restart of guest ${offer}. You then approve it on GitHub (lab-write), and it runs only while this monitor stays down.` : hint);
-          if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail), rowsFor(batch)))) {
+          const rows = rowsFor(batch);
+          if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail), rows))) {
             dropCard(batchId);
             setNote(batchId, monitor, '');
             hinting.delete(key);

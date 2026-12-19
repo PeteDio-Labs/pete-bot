@@ -10,7 +10,7 @@ const saved = { ...config.labAction };
 afterEach(() => Object.assign(config.labAction, saved));
 
 type R = { id?: number; html_url: string; created_at: string; display_title?: string };
-function fakeGithub(runs: R[], dispatchStatus = 204, opts2: { before?: R[]; failLookupAfterDispatch?: boolean } = {}) {
+function fakeGithub(runs: R[], dispatchStatus = 204, opts2: { failLookupAfterDispatch?: boolean } = {}) {
   const calls: Array<{ url: string; method: string; body?: string; auth?: string }> = [];
   let posted = false;
   const orig = globalThis.fetch;
@@ -18,75 +18,63 @@ function fakeGithub(runs: R[], dispatchStatus = 204, opts2: { before?: R[]; fail
     calls.push({ url, method: String(init.method ?? 'GET'), body: init.body as string | undefined, auth: (init.headers as Record<string, string>).Authorization });
     if (String(init.method) === 'POST') { posted = true; return new Response('', { status: dispatchStatus }); }
     if (posted && opts2.failLookupAfterDispatch) throw new Error('network down');
-    return new Response(JSON.stringify({ workflow_runs: posted ? runs : (opts2.before ?? []) }), { status: 200 });
+    return new Response(JSON.stringify({ workflow_runs: runs }), { status: 200 });
   }) as unknown as typeof fetch;
   return { calls, restore: () => { globalThis.fetch = orig; } };
 }
 const APP = { appId: '1', installationId: '2', keyPath: '/k' };
-const opts = (now: number) => ({ now: () => now, sleep: async () => {}, tries: 2, mint: async () => 'tok' });
+const opts = () => ({ now: () => 0, sleep: async () => {}, tries: 2, mint: async () => 'tok', nonce: () => 'abc123' });
+const T = 'lab-action guest_restart 222 (PET-1069 rabc123)';
+const run = (id: number, title: string): R => ({ id, html_url: `https://github.com/o/r/actions/runs/${id}`, created_at: '2026-12-19T06:00:00Z', display_title: title });
+const PAGE = { url: 'https://github.com/o/r/actions/workflows/lab-action.yml', found: false };
 
 describe('startGuestRestart', () => {
-  it('refuses with no token, and for a guest not on the list, before any request', async () => {
+  it('refuses with no App, and for a guest not on the list, before any request', async () => {
     const g = fakeGithub([]);
     try {
       config.labAction.appId = '';
-      await expect(startGuestRestart(222, opts(0))).rejects.toThrow('LAB_ACTION_APP_ID');
+      await expect(startGuestRestart(222, opts())).rejects.toThrow('LAB_ACTION_APP_ID');
       Object.assign(config.labAction, APP);
       config.labAction.restartVmids = [222];
-      await expect(startGuestRestart(223, opts(0))).rejects.toThrow('restart list');
+      await expect(startGuestRestart(223, opts())).rejects.toThrow('restart list');
       expect(g.calls).toEqual([]);
     } finally { g.restore(); }
   });
-  it('dispatches guest_restart with the guest as the only target, and returns the newest run since the dispatch', async () => {
-    const t = 1_800_000_000_000;
+  it('dispatches guest_restart with the guest and its own request id, and returns only the run that carries that id', async () => {
     const g = fakeGithub([
-      { id: 1, html_url: 'https://github.com/o/r/actions/runs/1', created_at: new Date(t - 600_000).toISOString(), display_title: 'lab-action guest_restart 222' },
-      { id: 3, html_url: 'https://github.com/o/r/actions/runs/3', created_at: new Date(t + 4000).toISOString(), display_title: 'lab-action guest_restart 222' },
-      { id: 2, html_url: 'https://github.com/o/r/actions/runs/2', created_at: new Date(t + 1000).toISOString(), display_title: 'lab-action guest_restart 222' },
-      // A thread's playbook run, newer than all of them: it must never be picked.
-      { id: 9, html_url: 'https://github.com/o/r/actions/runs/9', created_at: new Date(t + 4500).toISOString(), display_title: 'lab-action playbook_apply base/x.yml' },
-    ], 204, { before: [{ id: 1, html_url: 'https://github.com/o/r/actions/runs/1', created_at: new Date(t - 600_000).toISOString(), display_title: 'lab-action guest_restart 222' }] });
+      run(1, 'lab-action guest_restart 222 (PET-1069 rzzz999)'), // another request for the same guest
+      run(2, 'lab-action guest_restart 222'), // an older run, no id
+      run(9, 'lab-action playbook_apply base/x.yml'),
+      run(3, T),
+    ]);
     try {
       Object.assign(config.labAction, { ...APP, restartVmids: [222], repo: 'o/r', workflow: 'lab-action.yml' });
-      const r = await startGuestRestart(222, opts(t));
-      expect(r).toEqual({ url: 'https://github.com/o/r/actions/runs/3', found: true });
+      expect(await startGuestRestart(222, opts())).toEqual({ url: 'https://github.com/o/r/actions/runs/3', found: true });
       const post = g.calls.find((c) => c.method === 'POST')!;
-      expect(post.method).toBe('POST'); expect(post.url).toContain('/repos/o/r/actions/workflows/lab-action.yml/dispatches');
-      expect(JSON.parse(post.body!)).toEqual({ ref: 'main', inputs: { action: 'guest_restart', target: '222', pet: 'PET-1069' } });
+      expect(post.url).toContain('/repos/o/r/actions/workflows/lab-action.yml/dispatches');
+      expect(JSON.parse(post.body!)).toEqual({ ref: 'main', inputs: { action: 'guest_restart', target: '222', pet: 'PET-1069 rabc123' } });
       expect(post.auth).toBe('Bearer tok');
     } finally { g.restore(); }
   });
-  it('says the run was not found, with the workflow page, and fails on a refused dispatch', async () => {
-    const t = 1_800_000_000_000;
-    const g = fakeGithub([{ id: 1, html_url: 'https://github.com/o/r/actions/runs/1', created_at: new Date(t - 600_000).toISOString() }]);
+  it('says the run was not found, with the workflow page, when only other requests are listed', async () => {
+    const g = fakeGithub([run(1, 'lab-action guest_restart 222 (PET-1069 rzzz999)'), run(2, 'lab-action guest_restart 222')]);
     try {
       Object.assign(config.labAction, { ...APP, restartVmids: [222], repo: 'o/r', workflow: 'lab-action.yml' });
-      expect(await startGuestRestart(222, opts(t))).toEqual({ url: 'https://github.com/o/r/actions/workflows/lab-action.yml', found: false });
+      expect(await startGuestRestart(222, opts())).toEqual(PAGE);
     } finally { g.restore(); }
-    const g2 = fakeGithub([], 403);
-    try {
-      Object.assign(config.labAction, { ...APP, restartVmids: [222] });
-      await expect(startGuestRestart(222, opts(t))).rejects.toThrow('HTTP 403');
-    } finally { g2.restore(); }
   });
-});
-
-describe('startGuestRestart run lookup', () => {
-  const t = 1_800_000_000_000;
-  const run = (id: number, ms: number): R => ({ id, html_url: `https://github.com/o/r/actions/runs/${id}`, created_at: new Date(ms).toISOString(), display_title: 'lab-action guest_restart 222' });
-  it('never takes a same-guest run that was already listed before the dispatch, even one a second old', async () => {
-    const earlier = run(5, t - 1000);
-    const g = fakeGithub([earlier], 204, { before: [earlier] });
+  it('fails on a refused dispatch', async () => {
+    const g = fakeGithub([], 403);
     try {
       Object.assign(config.labAction, { ...APP, restartVmids: [222], repo: 'o/r', workflow: 'lab-action.yml' });
-      expect(await startGuestRestart(222, opts(t))).toEqual({ url: 'https://github.com/o/r/actions/workflows/lab-action.yml', found: false });
+      await expect(startGuestRestart(222, opts())).rejects.toThrow('HTTP 403');
     } finally { g.restore(); }
   });
   it('keeps the accepted dispatch when the run lookup fails afterwards, and returns the workflow page', async () => {
     const g = fakeGithub([], 204, { failLookupAfterDispatch: true });
     try {
       Object.assign(config.labAction, { ...APP, restartVmids: [222], repo: 'o/r', workflow: 'lab-action.yml' });
-      expect(await startGuestRestart(222, opts(t))).toEqual({ url: 'https://github.com/o/r/actions/workflows/lab-action.yml', found: false });
+      expect(await startGuestRestart(222, opts())).toEqual(PAGE);
       expect(g.calls.some((c) => c.method === 'POST')).toBe(true);
     } finally { g.restore(); }
   });

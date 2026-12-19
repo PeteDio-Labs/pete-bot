@@ -5,9 +5,10 @@
  * Pedro approves on GitHub, and its script restarts one allowlisted guest only while its monitor is down. The token
  * here is minted from a GitHub App that holds Actions write on petedio-iac and nothing else, cut to that one repository,
  * and it lives one hour.
- * ⚠ THE DISPATCH API RETURNS NO RUN ID. The run is found by its title (`lab-action guest_restart <vmid>`) and its start time.
+ * ⚠ THE DISPATCH API RETURNS NO RUN ID. The run is found by its title, which carries this dispatch's own id (`lab-action guest_restart <vmid> (PET-1069 r<id>)`).
  * A run that never appears says so, with the workflow's page.
  */
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
 import { appJwt } from '../desk/github.js';
@@ -77,7 +78,7 @@ async function gh(token: string, path: string, init: RequestInit = {}): Promise<
 
 export async function startGuestRestart(
   vmid: number,
-  opts: { now?: () => number; sleep?: (ms: number) => Promise<void>; tries?: number; mint?: () => Promise<string> } = {},
+  opts: { now?: () => number; sleep?: (ms: number) => Promise<void>; tries?: number; mint?: () => Promise<string>; nonce?: () => string } = {},
 ): Promise<RestartStarted> {
   const { repo, workflow, restartVmids } = config.labAction;
   if (!restartCardConfigured()) throw new Error('The lab-action App is not set on this host (`LAB_ACTION_APP_ID`, `LAB_ACTION_INSTALLATION_ID`, `LAB_ACTION_APP_KEY_PATH`), so Reflex cannot start a run');
@@ -87,26 +88,17 @@ export async function startGuestRestart(
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const token = await (opts.mint ?? (() => mintRestartToken(now)))();
   const path = `/repos/${repo}/actions/workflows/${workflow}`;
-  const startedAt = now();
-  const title = `lab-action guest_restart ${vmid}`;
+  // ⚠ ONE REQUEST, ONE RUN. A same-guest run can start in the same seconds from another caller, and Pedro would then tap
+  // lab-write on the wrong request. So each dispatch carries its own id in the `pet` input, which lab-action.yml shows in
+  // the run's title, and only a run with exactly that title counts. A workflow that does not show it matches nothing, and
+  // the answer is the workflow's page.
+  const nonce = (opts.nonce ?? (() => randomBytes(4).toString('hex')))();
+  const title = `lab-action guest_restart ${vmid} (PET-1069 r${nonce})`;
   type Run = { id: number; html_url: string; created_at: string; display_title?: string };
-  const listRuns = async (): Promise<Run[] | null> => {
-    try {
-      const list = await gh(token, `${path}/runs?event=workflow_dispatch&per_page=20`);
-      if (!list.ok) return null;
-      return ((await list.json()) as { workflow_runs?: Run[] }).workflow_runs ?? [];
-    } catch {
-      return null;
-    }
-  };
-  // The runs that already carry this title, read before the dispatch. A same-guest run from a moment earlier is in this
-  // set and is never taken for the new one. A read that fails leaves `before` null, and the start time decides alone.
-  const before = await listRuns();
-  const seen = new Set((before ?? []).filter((r) => r.display_title === title).map((r) => r.id));
   const res = await gh(token, `${path}/dispatches`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ref: 'main', inputs: { action: 'guest_restart', target: String(vmid), pet: 'PET-1069' } }),
+    body: JSON.stringify({ ref: 'main', inputs: { action: 'guest_restart', target: String(vmid), pet: `PET-1069 r${nonce}` } }),
   });
   if (res.status !== 204 && res.status !== 200) {
     const body = await res.text().catch(() => '');
@@ -117,14 +109,15 @@ export async function startGuestRestart(
   // the workflow page, where the run waits for Pedro's tap.
   for (let i = 0; i < (opts.tries ?? 6); i++) {
     await sleep(3000);
-    const runs = await listRuns();
-    if (!runs) continue;
-    // Another action of the same workflow can start in the same seconds (a thread's playbook run), and Pedro would then
-    // tap lab-write on the wrong run, so only a run with this title counts. A run already listed before the dispatch never
-    // counts. Five seconds of slack covers the two clocks when the first read failed; the newest such run is the one just started.
-    const mine = runs
-      .filter((r) => r.display_title === title && !seen.has(r.id) && (before !== null || Date.parse(r.created_at) >= startedAt - 5000))
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+    let runs: Run[];
+    try {
+      const list = await gh(token, `${path}/runs?event=workflow_dispatch&per_page=20`);
+      if (!list.ok) continue;
+      runs = ((await list.json()) as { workflow_runs?: Run[] }).workflow_runs ?? [];
+    } catch {
+      continue;
+    }
+    const mine = runs.find((r) => r.display_title === title);
     if (mine) return { url: mine.html_url, found: true };
   }
   return { url: page, found: false };

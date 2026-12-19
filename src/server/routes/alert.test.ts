@@ -729,6 +729,24 @@ describe('triage hint (PET-964)', () => {
       expect(last).not.toContain('restart of guest 236');
       expect(rowsOf(d.edit.mock.calls.at(-1)!)).toHaveLength(1);
     });
+    it('removes the first guest\'s invitation when its card is used, before a second guest gets a card', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222, 236] });
+      const { mediaPending } = await import('../../media/actions.js');
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, async ({ monitor }: { monitor: string }) => ({ ...(await act()), restartVmid: monitor === 'bazarr' ? 222 : 236 }));
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      const text = (call: unknown[]) => (call[0] as { embeds: { data: { description: string } }[] }).embeds[0]!.data.description;
+      expect(text(d.edit.mock.calls.at(-1)!)).toContain('restart of guest 222');
+      // The first card is used or cancelled: its proposal leaves the store while the monitor stays down.
+      const row = (d.edit.mock.calls.at(-1)![0] as { components: { toJSON(): { components: { custom_id: string }[] } }[] }).components[0]!.toJSON();
+      expect(mediaPending.take(row.components[0]!.custom_id.split(':')[2]!)).toBeDefined();
+      await post(app, downPayload('plex')).expect(200);
+      await nap(30);
+      const last = text(d.edit.mock.calls.at(-1)!);
+      expect(last).toContain('restart of guest 236');
+      expect(last).not.toContain('restart of guest 222');
+    });
     it('drops the row when the monitor that earned it recovers while another is still down', async () => {
       Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
       const d = fakeDiscord();
