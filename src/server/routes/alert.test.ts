@@ -715,6 +715,20 @@ describe('triage hint (PET-964)', () => {
         expect(d.send.mock.calls.every((c) => !((c as unknown[])[0] as { components?: unknown[] }).components?.length)).toBe(true);
       }
     });
+    it('invites Confirm only for the guest the row holds when two listed guests are down together', async () => {
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222, 236] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, async ({ monitor }: { monitor: string }) => ({ ...(await act()), restartVmid: monitor === 'bazarr' ? 222 : 236 }));
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      await post(app, downPayload('plex')).expect(200);
+      await nap(30);
+      const text = (call: unknown[]) => (call[0] as { embeds: { data: { description: string } }[] }).embeds[0]!.data.description;
+      const last = text(d.edit.mock.calls.at(-1)!);
+      expect(last).toContain('restart of guest 222');
+      expect(last).not.toContain('restart of guest 236');
+      expect(rowsOf(d.edit.mock.calls.at(-1)!)).toHaveLength(1);
+    });
     it('drops the row when the monitor that earned it recovers while another is still down', async () => {
       Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
       const d = fakeDiscord();

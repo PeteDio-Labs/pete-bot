@@ -88,6 +88,21 @@ export async function startGuestRestart(
   const token = await (opts.mint ?? (() => mintRestartToken(now)))();
   const path = `/repos/${repo}/actions/workflows/${workflow}`;
   const startedAt = now();
+  const title = `lab-action guest_restart ${vmid}`;
+  type Run = { id: number; html_url: string; created_at: string; display_title?: string };
+  const listRuns = async (): Promise<Run[] | null> => {
+    try {
+      const list = await gh(token, `${path}/runs?event=workflow_dispatch&per_page=20`);
+      if (!list.ok) return null;
+      return ((await list.json()) as { workflow_runs?: Run[] }).workflow_runs ?? [];
+    } catch {
+      return null;
+    }
+  };
+  // The runs that already carry this title, read before the dispatch. A same-guest run from a moment earlier is in this
+  // set and is never taken for the new one. A read that fails leaves `before` null, and the start time decides alone.
+  const before = await listRuns();
+  const seen = new Set((before ?? []).filter((r) => r.display_title === title).map((r) => r.id));
   const res = await gh(token, `${path}/dispatches`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -98,16 +113,18 @@ export async function startGuestRestart(
     throw new Error(`Starting the restart failed: GitHub answered HTTP ${res.status} ${body.slice(0, 200)}`.trim());
   }
   const page = `https://github.com/${repo}/actions/workflows/${workflow}`;
+  // ⚠ THE DISPATCH IS ACCEPTED FROM HERE ON. A failed run lookup must not read as a failed restart request: it returns
+  // the workflow page, where the run waits for Pedro's tap.
   for (let i = 0; i < (opts.tries ?? 6); i++) {
     await sleep(3000);
-    const list = await gh(token, `${path}/runs?event=workflow_dispatch&per_page=10`);
-    if (!list.ok) continue;
-    const runs = ((await list.json()) as { workflow_runs?: Array<{ html_url: string; created_at: string; display_title?: string }> }).workflow_runs ?? [];
+    const runs = await listRuns();
+    if (!runs) continue;
     // Another action of the same workflow can start in the same seconds (a thread's playbook run), and Pedro would then
-    // tap lab-write on the wrong run. lab-action.yml titles each run `lab-action <action> <target>`, so only a run with
-    // this title counts. Five seconds of slack covers the two clocks; the newest such run is the one just started.
-    const title = `lab-action guest_restart ${vmid}`;
-    const mine = runs.filter((r) => r.display_title === title && Date.parse(r.created_at) >= startedAt - 5000).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+    // tap lab-write on the wrong run, so only a run with this title counts. A run already listed before the dispatch never
+    // counts. Five seconds of slack covers the two clocks when the first read failed; the newest such run is the one just started.
+    const mine = runs
+      .filter((r) => r.display_title === title && !seen.has(r.id) && (before !== null || Date.parse(r.created_at) >= startedAt - 5000))
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
     if (mine) return { url: mine.html_url, found: true };
   }
   return { url: page, found: false };

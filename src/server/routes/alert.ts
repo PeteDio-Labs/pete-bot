@@ -247,22 +247,26 @@ export function createAlertHandler(
           hinting.delete(key);
           return;
         }
-        let hint = triageNote(result);
+        const hint = triageNote(result);
         if (!hint) return;
         // Offered only when Pulse's reads name a running guest, this host has a token and lists the guest, and the
         // alert says to act. The tap starts a request that still waits on Pedro's lab-write approval.
         const vmid = result?.act ? result.restartVmid : undefined;
         const offer = vmid !== undefined && restartCardConfigured() && config.labAction.restartVmids.includes(vmid) ? vmid : undefined;
-        if (offer !== undefined) hint += `\nTap Confirm to start a restart of guest ${offer}. You then approve it on GitHub (lab-write), and it runs only while this monitor stays down.`;
         await serial(batchId, async () => {
           const batch = activeBatches().find((b) => b.id === batchId);
           const state = batch?.monitors[monitor];
           if (!batch?.messageId || !state || state.recoveredAt !== undefined || state.note) return;
-          setNote(batchId, monitor, hint);
+          // ⚠ ONE CONFIRM BUTTON, ONE GUEST. A coalesced incident can hold two listed guests, and the row's proposal names the
+          // first. Only the hint whose guest the row holds invites the tap; a later one says nothing, so no text asks Pedro to
+          // confirm a guest the button does not start.
+          let invited = false;
           if (offer !== undefined && !restartCards.has(batchId)) {
             const proposal: Proposal = { action: 'guest_restart', vmid: offer, label: `Start a restart of guest ${offer}`, confirm: true };
             restartCards.set(batchId, { id: mediaPending.add(proposal), monitor });
+            invited = true;
           }
+          setNote(batchId, monitor, invited ? `${hint}\nTap Confirm to start a restart of guest ${offer}. You then approve it on GitHub (lab-write), and it runs only while this monitor stays down.` : hint);
           if (!(await editInPlace(dm, batch.messageId, renderBatch(batch, detail), rowsFor(batch)))) {
             dropCard(batchId);
             setNote(batchId, monitor, '');
