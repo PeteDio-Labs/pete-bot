@@ -66,9 +66,11 @@ interface Config {
    * The dashboard's Secrets screen. pete-bot starts petedio-iac's keys.yml and reads the run back; the run holds every
    * privilege and waits on the lab-write tap. Both token and admins must be set, or /api/keys answers 404.
    */
-  /** The restart card on a DOWN alert (PET-1069). Off while the token is empty. */
+  /** The restart card on a DOWN alert (PET-1069). Off while the App id, installation id or key path is empty. */
   labAction: {
-    token: string;
+    appId: string;
+    installationId: string;
+    keyPath: string;
     repo: string;
     workflow: string;
     restartVmids: number[];
@@ -174,12 +176,15 @@ export const config: Config = {
     pollMs: parseInt(getEnvVar('UPDATES_POLL_MS', '10000'), 10),
   },
   /**
-   * The restart card on a DOWN alert (PET-1069). Off while the token is empty. The token can only run workflows in
-   * petedio-iac; the restart itself waits on Pedro's tap on the lab-write environment, so a stolen token starts a
-   * request and never a restart. `restartVmids` is Reflex's own list, apart from the workflow's table, and both must name a guest.
+   * The restart card on a DOWN alert (PET-1069). Off while any of the three App values is empty. The App holds Actions
+   * write on petedio-iac only, and Reflex mints a one-hour installation token from it for each tap. The restart itself
+   * waits on Pedro's tap on the lab-write environment, so a stolen key starts a request and never a restart.
+   * `restartVmids` is Reflex's own list, apart from the workflow's table, and both must name a guest.
    */
   labAction: {
-    token: getEnvVar('GITHUB_LAB_ACTION_TOKEN', ''),
+    appId: getEnvVar('LAB_ACTION_APP_ID', ''),
+    installationId: getEnvVar('LAB_ACTION_INSTALLATION_ID', ''),
+    keyPath: getEnvVar('LAB_ACTION_APP_KEY_PATH', ''),
     repo: getEnvVar('LAB_ACTION_REPO', 'PeteDio-Labs/petedio-iac'),
     workflow: getEnvVar('LAB_ACTION_WORKFLOW', 'lab-action.yml'),
     restartVmids: getEnvVar('LAB_RESTART_VMIDS', '222').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n >= 100 && n <= 999),

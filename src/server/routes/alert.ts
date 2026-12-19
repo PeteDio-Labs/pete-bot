@@ -47,6 +47,7 @@ import { addSample, deadlineMs, stats } from '../baseline.js';
 import { alertShortId, recordAlert, standaloneAlertId } from '../alertLog.js';
 import { TRIAGE_BUSY, triageNote, type Triager } from '../triage.js';
 import { mediaPending, proposalRow } from '../../media/actions.js';
+import { restartCardConfigured } from '../../clients/labAction.js';
 import type { Proposal } from '../../lab/tools/propose.js';
 
 /** Discord refuses an embed description over 4096 characters. Leave room for the code block of a single monitor. */
@@ -251,7 +252,7 @@ export function createAlertHandler(
         // Offered only when Pulse's reads name a running guest, this host has a token and lists the guest, and the
         // alert says to act. The tap starts a request that still waits on Pedro's lab-write approval.
         const vmid = result?.act ? result.restartVmid : undefined;
-        const offer = vmid !== undefined && config.labAction.token !== '' && config.labAction.restartVmids.includes(vmid) ? vmid : undefined;
+        const offer = vmid !== undefined && restartCardConfigured() && config.labAction.restartVmids.includes(vmid) ? vmid : undefined;
         if (offer !== undefined) hint += `\nTap Confirm to start a restart of guest ${offer}. You then approve it on GitHub (lab-write), and it runs only while this monitor stays down.`;
         await serial(batchId, async () => {
           const batch = activeBatches().find((b) => b.id === batchId);

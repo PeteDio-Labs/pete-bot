@@ -687,7 +687,7 @@ describe('triage hint (PET-964)', () => {
     const offered = async () => ({ ...(await act()), restartVmid: 222 });
 
     it('adds one Confirm row when the reads name a running guest on the restart list, and says what Confirm does', async () => {
-      Object.assign(config.labAction, { token: 'tok', restartVmids: [222] });
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
       const d = fakeDiscord();
       const app = await appWithTriager(d.client, offered);
       await post(app, downPayload('bazarr')).expect(200);
@@ -700,9 +700,9 @@ describe('triage hint (PET-964)', () => {
     });
     it('adds no row with no token, for a guest off the list, or when the alert says no action', async () => {
       const cases: Array<[string, Partial<typeof config.labAction>, () => Promise<{ act: boolean; why: string; step: string; restartVmid: number }>]> = [
-        ['no token', { token: '', restartVmids: [222] }, offered],
-        ['off the list', { token: 'tok', restartVmids: [236] }, offered],
-        ['no action', { token: 'tok', restartVmids: [222] }, async () => ({ act: false, why: 'blip', step: '', restartVmid: 222 })],
+        ['no token', { appId: '', restartVmids: [222] }, offered],
+        ['off the list', { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [236] }, offered],
+        ['no action', { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] }, async () => ({ act: false, why: 'blip', step: '', restartVmid: 222 })],
       ];
       for (const [, cfg, t] of cases) {
         reset();
@@ -716,7 +716,7 @@ describe('triage hint (PET-964)', () => {
       }
     });
     it('drops the row when the monitor that earned it recovers while another is still down', async () => {
-      Object.assign(config.labAction, { token: 'tok', restartVmids: [222] });
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
       const d = fakeDiscord();
       const app = await appWithTriager(d.client, async ({ monitor }: { monitor: string }) => (monitor === 'bazarr' ? offered() : act()));
       await post(app, downPayload('bazarr')).expect(200);
@@ -729,7 +729,7 @@ describe('triage hint (PET-964)', () => {
       expect(rowsOf(d.edit.mock.calls.at(-1)!)).toEqual([]);
     });
     it('expires the card when its message could not be edited, so an old button cannot run it', async () => {
-      Object.assign(config.labAction, { token: 'tok', restartVmids: [222] });
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
       const { mediaPending } = await import('../../media/actions.js');
       const before = mediaPending.size;
       const d = fakeDiscord();
@@ -743,7 +743,7 @@ describe('triage hint (PET-964)', () => {
       expect(mediaPending.size).toBe(before);
     });
     it('removes the row when the incident recovers', async () => {
-      Object.assign(config.labAction, { token: 'tok', restartVmids: [222] });
+      Object.assign(config.labAction, { appId: '1', installationId: '2', keyPath: '/k', restartVmids: [222] });
       const d = fakeDiscord();
       const app = await appWithTriager(d.client, offered);
       await post(app, downPayload('bazarr')).expect(200);

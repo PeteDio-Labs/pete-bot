@@ -3,11 +3,14 @@
  *
  * ⚠ THIS STARTS A REQUEST, NOT A RESTART. The workflow's `apply` job waits on the lab-write environment, which only
  * Pedro approves on GitHub, and its script restarts one allowlisted guest only while its monitor is down. The token
- * here runs workflows in petedio-iac and nothing else.
+ * here is minted from a GitHub App that holds Actions write on petedio-iac and nothing else, cut to that one repository,
+ * and it lives one hour.
  * ⚠ THE DISPATCH API RETURNS NO RUN ID. The run is found by its title (`lab-action guest_restart <vmid>`) and its start time.
  * A run that never appears says so, with the workflow's page.
  */
+import { readFileSync } from 'node:fs';
 import { config } from '../config.js';
+import { appJwt } from '../desk/github.js';
 
 const API = 'https://api.github.com';
 const TIMEOUT_MS = 15_000;
@@ -18,12 +21,51 @@ export interface RestartStarted {
   found: boolean;
 }
 
-async function gh(path: string, init: RequestInit = {}): Promise<Response> {
+/** True when the App id, installation id and key path are all set. The restart card is off otherwise. */
+export function restartCardConfigured(): boolean {
+  const { appId, installationId, keyPath } = config.labAction;
+  return appId !== '' && installationId !== '' && keyPath !== '';
+}
+
+let cached: { value: string; expiresAt: number } | null = null;
+
+/**
+ * A fresh installation token for the lab-action App, cut to the one repository and to `actions: write`. GitHub refuses a
+ * request for more than the installation holds, so this can only narrow. Cached until five minutes before it expires.
+ */
+export async function mintRestartToken(now: () => number = Date.now): Promise<string> {
+  if (cached && cached.expiresAt - now() > 5 * 60_000) return cached.value;
+  const { appId, installationId, keyPath, repo } = config.labAction;
+  const pem = readFileSync(keyPath, 'utf8');
+  const jwt = appJwt(appId, pem, Math.floor(now() / 1000));
+  const res = await fetch(`${API}/app/installations/${installationId}/access_tokens`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${jwt}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'pete-bot',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ repositories: [repo.split('/').pop()], permissions: { actions: 'write' } }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    // GitHub's message names the refusal; it never echoes the JWT.
+    const detail = (await res.text().catch(() => '')).slice(0, 200);
+    throw new Error(`Minting the restart token failed: GitHub answered HTTP ${res.status} ${detail}`.trim());
+  }
+  const body = (await res.json()) as { token: string; expires_at: string };
+  cached = { value: body.token, expiresAt: Date.parse(body.expires_at) };
+  return body.token;
+}
+
+async function gh(token: string, path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`${API}${path}`, {
     ...init,
     headers: {
       Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${config.labAction.token}`,
+      Authorization: `Bearer ${token}`,
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'pete-bot',
       ...(init.headers as Record<string, string> | undefined),
@@ -35,17 +77,18 @@ async function gh(path: string, init: RequestInit = {}): Promise<Response> {
 
 export async function startGuestRestart(
   vmid: number,
-  opts: { now?: () => number; sleep?: (ms: number) => Promise<void>; tries?: number } = {},
+  opts: { now?: () => number; sleep?: (ms: number) => Promise<void>; tries?: number; mint?: () => Promise<string> } = {},
 ): Promise<RestartStarted> {
-  const { token, repo, workflow, restartVmids } = config.labAction;
-  if (!token) throw new Error('`GITHUB_LAB_ACTION_TOKEN` is empty on this host, so Reflex cannot start a run');
+  const { repo, workflow, restartVmids } = config.labAction;
+  if (!restartCardConfigured()) throw new Error('The lab-action App is not set on this host (`LAB_ACTION_APP_ID`, `LAB_ACTION_INSTALLATION_ID`, `LAB_ACTION_APP_KEY_PATH`), so Reflex cannot start a run');
   // Checked again here, at the tap, so a stale card cannot name a guest that left the list.
   if (!restartVmids.includes(vmid)) throw new Error(`guest ${vmid} is not on this host's restart list`);
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const token = await (opts.mint ?? (() => mintRestartToken(now)))();
   const path = `/repos/${repo}/actions/workflows/${workflow}`;
   const startedAt = now();
-  const res = await gh(`${path}/dispatches`, {
+  const res = await gh(token, `${path}/dispatches`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ref: 'main', inputs: { action: 'guest_restart', target: String(vmid), pet: 'PET-1069' } }),
@@ -57,7 +100,7 @@ export async function startGuestRestart(
   const page = `https://github.com/${repo}/actions/workflows/${workflow}`;
   for (let i = 0; i < (opts.tries ?? 6); i++) {
     await sleep(3000);
-    const list = await gh(`${path}/runs?event=workflow_dispatch&per_page=10`);
+    const list = await gh(token, `${path}/runs?event=workflow_dispatch&per_page=10`);
     if (!list.ok) continue;
     const runs = ((await list.json()) as { workflow_runs?: Array<{ html_url: string; created_at: string; display_title?: string }> }).workflow_runs ?? [];
     // Another action of the same workflow can start in the same seconds (a thread's playbook run), and Pedro would then
