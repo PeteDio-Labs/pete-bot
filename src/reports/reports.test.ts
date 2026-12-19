@@ -459,6 +459,7 @@ describe('ReportRunner', () => {
     expect(kept).toEqual(['sweep']);
     expect(sent).toEqual([]);
     expect(r.status().last.sweep?.incomplete).toBe(true);
+    expect(r.status().last.sweep?.detail).toContain('no DM');
   });
   it('still sends a failed report as a DM when the DMs are off', async () => {
     const sent: string[] = [];
