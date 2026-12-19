@@ -85,6 +85,16 @@ export interface RunnerDeps {
   keep?: (rec: { name: ReportName; date: string; at: Date; text: string; ok: boolean; incomplete: boolean }) => boolean;
 }
 
+/**
+ * The DM for an INCOMPLETE report that the dashboard also keeps: the headline, the counts
+ * line, what was not read, and where the full list lives. The full text stays on the dashboard,
+ * so the DM is a few lines and not a wall of section lists.
+ */
+export function shortIncompleteDm(text: string): string {
+  const head = text.split('\n').slice(0, 3).filter((l) => l.trim() !== '');
+  return [...head, `Not read: ${incompleteReason(text)}`, 'The full list is on the dashboard.'].join('\n');
+}
+
 /** Splits at line breaks so no DM passes Discord's 2000-character limit. */
 export function chunk(text: string, max = 1900): string[] {
   const out: string[] = [];
@@ -220,10 +230,12 @@ export class ReportRunner {
       if (!kept) this.d.log.warn(`[Reports] ${name} was not kept for the dashboard, so it goes out as a DM`);
     }
     // ⚠ An INCOMPLETE report is loud: it is kept and also sent, because a partial read must not hide in a page.
-    const sendToo = kept && incomplete;
-    if (kept) detail = `kept for the dashboard${incomplete ? `, incomplete (DM sent): ${incompleteReason(text)}` : ''}`;
+    // The sweep is a housekeeping list that never needs Pedro, so an incomplete read stays on the dashboard (Pedro, 2026-12-11).
+    const sendToo = kept && incomplete && name !== 'sweep';
+    if (kept) detail = `kept for the dashboard${incomplete ? `, incomplete${sendToo ? ' (DM sent)' : ', no DM'}: ${incompleteReason(text)}` : ''}`;
     try {
-      if (!kept || sendToo) for (const part of chunk(text)) await this.d.sender.send(part);
+      if (!kept) for (const part of chunk(text)) await this.d.sender.send(part);
+      else if (sendToo) await this.d.sender.send(shortIncompleteDm(text));
     } catch (err) {
       this.d.log.error(`[Reports] ${name} could not be sent: ${String(err)}`);
       this.lastRuns[name] = { date: localTime(at).date, at: at.toISOString(), ok: false, incomplete, detail: `DM failed: ${String(err).slice(0, 150)}` };
