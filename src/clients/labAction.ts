@@ -4,8 +4,8 @@
  * ⚠ THIS STARTS A REQUEST, NOT A RESTART. The workflow's `apply` job waits on the lab-write environment, which only
  * Pedro approves on GitHub, and its script restarts one allowlisted guest only while its monitor is down. The token
  * here runs workflows in petedio-iac and nothing else.
- * ⚠ THE DISPATCH API RETURNS NO RUN ID. The run is found by its start time, so the link is "the newest run since the
- * dispatch". A run that never appears says so, with the workflow's page.
+ * ⚠ THE DISPATCH API RETURNS NO RUN ID. The run is found by its title (`lab-action guest_restart <vmid>`) and its start time.
+ * A run that never appears says so, with the workflow's page.
  */
 import { config } from '../config.js';
 
@@ -59,9 +59,12 @@ export async function startGuestRestart(
     await sleep(3000);
     const list = await gh(`${path}/runs?event=workflow_dispatch&per_page=10`);
     if (!list.ok) continue;
-    const runs = ((await list.json()) as { workflow_runs?: Array<{ html_url: string; created_at: string }> }).workflow_runs ?? [];
-    // Five seconds of slack for the two clocks. The newest run since then is the one just started.
-    const mine = runs.filter((r) => Date.parse(r.created_at) >= startedAt - 5000).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+    const runs = ((await list.json()) as { workflow_runs?: Array<{ html_url: string; created_at: string; display_title?: string }> }).workflow_runs ?? [];
+    // Another action of the same workflow can start in the same seconds (a thread's playbook run), and Pedro would then
+    // tap lab-write on the wrong run. lab-action.yml titles each run `lab-action <action> <target>`, so only a run with
+    // this title counts. Five seconds of slack covers the two clocks; the newest such run is the one just started.
+    const title = `lab-action guest_restart ${vmid}`;
+    const mine = runs.filter((r) => r.display_title === title && Date.parse(r.created_at) >= startedAt - 5000).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
     if (mine) return { url: mine.html_url, found: true };
   }
   return { url: page, found: false };

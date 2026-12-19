@@ -715,6 +715,33 @@ describe('triage hint (PET-964)', () => {
         expect(d.send.mock.calls.every((c) => !((c as unknown[])[0] as { components?: unknown[] }).components?.length)).toBe(true);
       }
     });
+    it('drops the row when the monitor that earned it recovers while another is still down', async () => {
+      Object.assign(config.labAction, { token: 'tok', restartVmids: [222] });
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, async ({ monitor }: { monitor: string }) => (monitor === 'bazarr' ? offered() : act()));
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      expect(rowsOf(d.edit.mock.calls[0]!)).toHaveLength(1);
+      await post(app, downPayload('vault')).expect(200);
+      await nap(30);
+      await post(app, upPayload('bazarr')).expect(200);
+      await nap(30);
+      expect(rowsOf(d.edit.mock.calls.at(-1)!)).toEqual([]);
+    });
+    it('expires the card when its message could not be edited, so an old button cannot run it', async () => {
+      Object.assign(config.labAction, { token: 'tok', restartVmids: [222] });
+      const { mediaPending } = await import('../../media/actions.js');
+      const before = mediaPending.size;
+      const d = fakeDiscord();
+      const app = await appWithTriager(d.client, offered);
+      await post(app, downPayload('bazarr')).expect(200);
+      await nap(30);
+      expect(mediaPending.size).toBe(before + 1);
+      d.messages.fetch.mockRejectedValue(new Error('Unknown Message'));
+      await post(app, downPayload('vault')).expect(200);
+      await nap(30);
+      expect(mediaPending.size).toBe(before);
+    });
     it('removes the row when the incident recovers', async () => {
       Object.assign(config.labAction, { token: 'tok', restartVmids: [222] });
       const d = fakeDiscord();

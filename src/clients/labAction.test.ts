@@ -5,7 +5,7 @@ import { config } from '../config.js';
 const saved = { ...config.labAction };
 afterEach(() => Object.assign(config.labAction, saved));
 
-function fakeGithub(runs: Array<{ html_url: string; created_at: string }>, dispatchStatus = 204) {
+function fakeGithub(runs: Array<{ html_url: string; created_at: string; display_title?: string }>, dispatchStatus = 204) {
   const calls: Array<{ url: string; method: string; body?: string; auth?: string }> = [];
   const orig = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
@@ -32,9 +32,11 @@ describe('startGuestRestart', () => {
   it('dispatches guest_restart with the guest as the only target, and returns the newest run since the dispatch', async () => {
     const t = 1_800_000_000_000;
     const g = fakeGithub([
-      { html_url: 'https://github.com/o/r/actions/runs/1', created_at: new Date(t - 600_000).toISOString() },
-      { html_url: 'https://github.com/o/r/actions/runs/3', created_at: new Date(t + 4000).toISOString() },
-      { html_url: 'https://github.com/o/r/actions/runs/2', created_at: new Date(t + 1000).toISOString() },
+      { html_url: 'https://github.com/o/r/actions/runs/1', created_at: new Date(t - 600_000).toISOString(), display_title: 'lab-action guest_restart 222' },
+      { html_url: 'https://github.com/o/r/actions/runs/3', created_at: new Date(t + 4000).toISOString(), display_title: 'lab-action guest_restart 222' },
+      { html_url: 'https://github.com/o/r/actions/runs/2', created_at: new Date(t + 1000).toISOString(), display_title: 'lab-action guest_restart 222' },
+      // A thread's playbook run, newer than all of them: it must never be picked.
+      { html_url: 'https://github.com/o/r/actions/runs/9', created_at: new Date(t + 4500).toISOString(), display_title: 'lab-action playbook_apply base/x.yml' },
     ]);
     try {
       Object.assign(config.labAction, { token: 'tok', restartVmids: [222], repo: 'o/r', workflow: 'lab-action.yml' });
